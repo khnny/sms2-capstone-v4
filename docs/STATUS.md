@@ -61,7 +61,7 @@ Never commit values. Secrets go in HostForge Environment Variables or the gitign
 - Keep students out of SMS 2 (signed out with a notice and a link to the portal): `STUDENT_PORTAL_URL`
 - Mail and CAPTCHA: `SMS2_SMTP_USERNAME`, `SMS2_SMTP_PASSWORD`, `SMS2_TURNSTILE_SITE_KEY`, `SMS2_TURNSTILE_SECRET_KEY`
 - Google Drive backup: `SMS2_GDRIVE_CLIENT_ID`, `SMS2_GDRIVE_CLIENT_SECRET`, `SMS2_GDRIVE_REDIRECT_URI`, `SMS2_GDRIVE_FOLDER_NAME`, `SMS2_BACKUP_CRON_TOKEN`, `SMS2_BACKUP_KEEP_DAILY`, `SMS2_BACKUP_KEEP_WEEKLY`, `SMS2_BACKUP_NOTIFY_EMAIL`
-- Optional: `SMS2_OPENAI_API_KEY`, `SMS2_WEBAUTHN_RP_ID`
+- Optional: `SMS2_OPENAI_API_KEY`, `SMS2_WEBAUTHN_RP_ID`, `SMS2_PDFTOTEXT_PATH` (poppler pdftotext for better PDF text in the AI analyzer; also found on PATH). AI analyzer settings (System Settings table): `crad_ai_hourly_limit` (default 20 per adviser), `crad_ai_max_chars` (default 120000).
 
 **Student Portal app**
 - `PORTAL_SMS2_URL`, `PORTAL_API_URL` (optional), `PORTAL_PUBLIC_URL`, `PORTAL_CLIENT_ID` (default `student-portal`), `PORTAL_CLIENT_SECRET`, `PORTAL_WEBHOOK_SECRET`, `PORTAL_TIMEZONE` (default `Asia/Manila`)
@@ -101,7 +101,8 @@ Full rules: `docs/BRANCHING.md` in the SMS 2 repo. The portal follows the same r
 - [x] InfinityFree is no longer used: its deploy and FTP tools were removed. If the account still exists, delete it or change its password, since the old one is in git history.
 - [ ] Fix the 8-hour server time issue: some saved times are 8 hours off. PHP runs in `Asia/Manila` (`config/config.php`), but the HostForge database likely runs in UTC, so values from MySQL `NOW()` and PHP `date()` disagree. Likely fix: set the session time zone to `+08:00` on every DB connection, or use one clock consistently. Check stored rows before changing old data.
 - [ ] Add a contact email to the privacy page (`privacy.html` on the landing site). **Waiting on the person for the email address.**
-- [ ] Faculty accounts sync: **planned, not built.** Plan in `docs/INTEGRATION-API.md` (PR #15): `FACULTY_API_URL` / `FACULTY_API_KEY`, `tools/sync-faculty.php` upserting by `employee_id`, mock data in `tests/fixtures/faculty-api-sample.json`. Waiting on the real endpoint and a test key from the Faculty team.
+- [ ] Faculty accounts sync: **hook built, not connected.** `tools/sync-faculty.php` and `includes/faculty-directory.php` (`sms2_faculty_links`) work against `tests/fixtures/faculty-api-sample.json`. To connect: set `FACULTY_API_URL` / `FACULTY_API_KEY` and schedule the tool nightly. Waiting on the real endpoint and a test key from the Faculty team. Contract: `docs/INTEGRATION-API.md` section 7.
+- Panelist registry (CRAD): faculty apply from their own account, externals from the public form; CRAD verifies degree/department; external accounts are created on approval and expire on the set date. Panel rule enforced in Panel Configuration: chair holds a verified DIT, one CCS faculty member, one faculty member from another department. Test: `SMS2_TEST_DB=crad_qa_... php tests/panelist_registry_test.php`.
 
 ## Rules for agents
 

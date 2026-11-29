@@ -444,11 +444,12 @@ $statusMeta = [
                                                 <option value="<?= htmlspecialchars($analysisTypeKey) ?>" <?= $aiAnalysisType === $analysisTypeKey ? 'selected' : '' ?>><?= htmlspecialchars($analysisTypeLabel) ?></option>
                                             <?php endforeach; ?>
                                         </select>
-                                        <button type="button" class="btn btn-sm btn-sms-primary rm-ai-generate-btn" data-ai-generate data-update-id="<?= $updateId ?>">
+                                        <button type="button" class="btn btn-sm btn-sms-primary rm-ai-generate-btn" data-ai-generate data-update-id="<?= $updateId ?>" data-ai-force="<?= $hasAiAnalysis ? '1' : '0' ?>">
                                             <?= smsIcon('sparkles', ['aria-hidden' => 'true']) ?><?= $hasAiAnalysis ? 'Analyze again' : 'Analyze document' ?>
                                         </button>
                                     </div>
                                     <p class="rm-ai-format-note">Text analysis works best with DOCX or text-based PDFs. Scanned images and legacy DOC files may not contain readable text. Analysis is assistive and does not approve or grade submissions.</p>
+                                    <p class="rm-ai-format-note"><strong>Privacy:</strong> the text of this file is sent to OpenAI for analysis (and, for a writing check when OpenAI is unavailable, to LanguageTool). Do not analyze a file with personal or sensitive data the student has not agreed to share. The same file is analyzed once and then reused, up to <?= (int) rpAiHourlyLimit() ?> new analyses per hour.</p>
                                     <div class="rm-ai-progress" data-ai-progress hidden role="status"><span></span><strong>Reviewing document text…</strong></div>
                                     <div class="rm-ai-live" data-ai-status role="status" aria-live="polite"></div>
                                 </section>
@@ -738,7 +739,7 @@ document.addEventListener('DOMContentLoaded', function () {
         btn.addEventListener('click', async function () {
             const updateId = this.getAttribute('data-update-id');
             const card = this.closest('.rm-update-card');
-            const origHTML = this.innerHTML;
+            let origHTML = this.innerHTML;
             const status = card ? card.querySelector('[data-ai-status]') : null;
             const progress = card ? card.querySelector('[data-ai-progress]') : null;
             const analysisType = card ? card.querySelector('[data-ai-analysis-type]') : null;
@@ -750,11 +751,13 @@ document.addEventListener('DOMContentLoaded', function () {
             try {
                 const resp = await fetch('<?= BASE_URL ?>/modules/crad/api/ai-document-analysis.php', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
                     body: JSON.stringify({
                         action: 'analyze',
                         update_id: parseInt(updateId, 10),
-                        analysis_type: analysisType ? analysisType.value : 'full'
+                        analysis_type: analysisType ? analysisType.value : 'full',
+                        // "Analyze again" asks for a fresh AI call; otherwise an earlier result of the same file is reused.
+                        force: this.getAttribute('data-ai-force') === '1'
                     })
                 });
                 const result = await resp.json();
@@ -781,6 +784,9 @@ document.addEventListener('DOMContentLoaded', function () {
                 } else {
                     renderAiAnalysis(card, result.analysis, result.revision_text || '');
                     if (status) status.textContent = result.message || 'Analysis complete. Review the observations before taking action.';
+                    // The next click on this card means "Analyze again".
+                    this.setAttribute('data-ai-force', '1');
+                    origHTML = '<?= smsIcon('sparkles', ['aria-hidden' => 'true']) ?>Analyze again';
                 }
             } catch (err) {
                 console.error(err);

@@ -221,6 +221,10 @@ function cradRescheduleDefense(PDO $pdo, array $input, int $actorId, string $act
         return ['ok' => false, 'error' => 'The reschedule could not be saved. Please try again.'];
     }
 
+    // The group's defense application shows the new date in its history (the portal gets it through the webhook).
+    require_once ROOT_PATH . '/modules/crad/includes/panel-applications.php';
+    cradPanelAppNoteReschedule($pdo, $scheduleId, $startSql, $venue, $reason, $actorId, $actorName);
+
     return ['ok' => true, 'message' => 'Defense rescheduled. The change is recorded in the schedule history.'];
 }
 

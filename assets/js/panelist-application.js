@@ -39,7 +39,7 @@
     }
 
     function validStep() {
-        var controls = Array.from(steps[current].querySelectorAll('input[required], textarea[required]'));
+        var controls = Array.from(steps[current].querySelectorAll('input[required], select[required], textarea[required]'));
         for (var i = 0; i < controls.length; i += 1) {
             if (!controls[i].checkValidity()) {
                 controls[i].reportValidity();
@@ -82,6 +82,8 @@
             'Institution',
             'College / department',
             'Position',
+            'Degree level',
+            'Degree title',
             'Primary specialization',
             'Secondary specialization',
             'Research areas',
@@ -98,6 +100,8 @@
             'institution',
             'college_department',
             'position',
+            'degree_level',
+            'degree_title',
             'primary_specialization',
             'secondary_specialization',
             'research_areas',

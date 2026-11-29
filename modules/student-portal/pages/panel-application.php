@@ -93,11 +93,17 @@ require_once ROOT_PATH . '/includes/layout-start.php';
     <div class="card-body">
         <div class="d-flex flex-wrap gap-2 align-items-center mb-2">
             <strong>Status:</strong>
-            <span class="badge bg-secondary" id="panelAppStatus"><?= e(cradPanelAppStatusLabel((string) $app['status'])) ?></span>
+            <span class="badge text-bg-<?= e(cradPanelAppStatusTone((string) $app['status'])) ?>" id="panelAppStatus"><?= e(cradPanelAppStatusLabel((string) $app['status'])) ?></span>
             <span class="small text-muted">Reference <?= e((string) $app['application_ref']) ?> · <?= e((string) $app['group_number']) ?></span>
         </div>
         <?php if ($app['status'] === 'Rejected' && $app['review_remarks']): ?>
             <div class="alert alert-warning small mb-0"><strong>CRAD remarks:</strong> <?= e((string) $app['review_remarks']) ?> Edit the application and submit it again.</div>
+        <?php endif; ?>
+        <?php if ($editable): $paEligibility = cradPanelAppEligibility($pdo, (int) $app['research_group_id'], (string) ($app['defense_type'] ?? '')); ?>
+            <div class="alert <?= $paEligibility['ok'] ? 'alert-success' : 'alert-warning' ?> small mb-0 mt-2"><?= $paEligibility['ok'] ? 'Your group can apply for this defense.' : e($paEligibility['reason']) ?></div>
+        <?php endif; ?>
+        <?php $paSchedule = cradPanelAppSchedule($pdo, $app); if ($paSchedule): ?>
+            <div class="alert alert-info small mb-0 mt-2"><strong>Defense schedule:</strong> <?= e(date('M j, Y g:i A', strtotime((string) $paSchedule['defense_datetime']))) ?> · <?= e((string) $paSchedule['venue']) ?></div>
         <?php endif; ?>
     </div>
 </section>
@@ -108,6 +114,14 @@ require_once ROOT_PATH . '/includes/layout-start.php';
         <form method="post">
             <?= csrfField() ?>
             <input type="hidden" name="panel_action" value="save_details">
+            <div class="mb-2">
+                <label class="form-label small mb-0" for="paDefenseType">Defense</label>
+                <select class="form-select form-select-sm" id="paDefenseType" name="defense_type" <?= $editable ? '' : 'disabled' ?> required>
+                    <?php foreach (cradPanelAppDefenseTypes() as $typeValue => $typeLabel): ?>
+                        <option value="<?= e($typeValue) ?>" <?= (string) ($app['defense_type'] ?? '') === $typeValue ? 'selected' : '' ?>><?= e($typeLabel) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
             <div class="mb-2">
                 <label class="form-label small mb-0" for="paTitle">Research title</label>
                 <input class="form-control form-control-sm" id="paTitle" name="research_title" maxlength="255" value="<?= e((string) $app['research_title']) ?>" <?= $editable ? '' : 'disabled' ?> required>

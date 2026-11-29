@@ -81,6 +81,34 @@ function smsIsPanelDefenseRole(?string $roleKey = null): bool
     return in_array($roleKey, ['panel', 'department_chair'], true);
 }
 
+/**
+ * True when the signed-in user may open the panel defense pages: a panel role, or a faculty
+ * account (for example an adviser) that CRAD approved as a panelist in the panelist pool.
+ * The pages themselves only list defenses assigned to this user.
+ */
+function smsCanActAsPanelist(): bool
+{
+    if (smsIsPanelDefenseRole()) {
+        return true;
+    }
+    static $cache = [];
+    $userId = (int) (getCurrentUserId() ?? 0);
+    if ($userId <= 0) {
+        return false;
+    }
+    if (array_key_exists($userId, $cache)) {
+        return $cache[$userId];
+    }
+    require_once ROOT_PATH . '/includes/faculty-directory.php';
+    if (!smsFacultyIsFacultyRole(getCurrentUserRoleKey())) {
+        return $cache[$userId] = false;
+    }
+    require_once ROOT_PATH . '/modules/crad/includes/panelist-workflow.php';
+    $pdo = function_exists('cradDb') ? cradDb() : null;
+
+    return $cache[$userId] = $pdo instanceof PDO && cradUserIsApprovedPanelist($pdo, $userId);
+}
+
 function smsPanelDefenseWorkflowPaths(): array
 {
     return [
@@ -1104,7 +1132,7 @@ function requireModuleAccess(string $moduleKey): void
                 }
             }
         }
-        if (smsIsPanelDefenseRole($roleKey)) {
+        if (smsIsPanelDefenseRole($roleKey) || smsCanActAsPanelist()) {
             foreach (smsPanelDefenseWorkflowPaths() as $allowedPath) {
                 if (str_ends_with($scriptPath, $allowedPath)) {
                     return;

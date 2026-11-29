@@ -134,8 +134,8 @@ with `{"error":{"code":"not_submitted","message":"…"}}`; show the message to t
 | `POST me/research/title` | `research_title`, `department`, `discipline`, `research_agenda` (+ `research_agenda_others`), `primary_sdg` (`SDG 9 — Industry, …`), `justification` | `message`, `submission_id`. Sends a new form, or resends a returned one. Same gates as `modules/crad/api/send-to-adviser.php`. |
 | `GET me/research/progress` | | `available`, `message`, `max_mb`, `statuses`, `milestones` (id, name, status, progress, chapter, pending, can_submit), `history` |
 | `POST me/research/progress` | `milestone_id`, `new_progress`, `milestone_status` (`Not Started` or `Submitted for Review`), `update_title`, `accomplishments`, `problems_blockers`, `next_planned_activity`, `submission_token` (64 hex), `document` (file; required for a chapter milestone sent for review) | `message`, `update_id` |
-| `GET me/research/panel` | | `available`, `message`, `max_mb`, `application` (ref, status, editable, details, review_remarks, documents, history). Starts a draft the first time, like the SMS 2 page. |
-| `POST me/research/panel` | `action` = `save_details` (`research_title`, `adviser_name`, `members_text`), `upload_document` (`doc_type`, `document`) or `submit` | `message` |
+| `GET me/research/panel` | | `available`, `message`, `max_mb`, `defense_types` (value, label), `application` (ref, status, editable, `defense_type`, `eligible`, `eligibility_message`, `schedule` (starts_at, ends_at, venue) or null, details, review_remarks, documents, history). Starts a draft the first time, like the SMS 2 page. |
+| `POST me/research/panel` | `action` = `save_details` (`research_title`, `adviser_name`, `members_text`, optional `defense_type`: `Proposal Defense` or `Final Defense`; omitted keeps the current one), `upload_document` (`doc_type`, `document`) or `submit` | `message`. `submit` returns 422 with the reason when the group is not ready (Proposal Defense: Chapters 1-3 approved; Final Defense: adviser recommendation). |
 | `GET me/research/payment` | | `available`, `message`, `max_mb`, `stages` (Research 1 / 2: status, O.R. number, remarks, `can_upload`, `locked_reason`) |
 | `POST me/research/payment` | `stage` (`research_1` or `research_2`), `payment_file` (PNG or JPG), `or_number` (optional; read from the picture when blank) | `message` |
 | `GET me/research/clearance-form` | | `available`, `message`, `max_mb`, `stages` (id, status, `can_upload`, `locked_reason`, CRAD remarks, `form_html` = the printable form) |
@@ -172,7 +172,7 @@ SMS 2 checks the CRAD tables every run (cron, every minute) and sends one event 
 | `clearance.status_changed` | Research clearance (`kind: clearance`) or college payment (`kind: payment`) status changed |
 | `manuscript.final_approved` | Final manuscript approved |
 | `research.group_status_changed` | Research group approved, ready for assignment, or rejected |
-| `research.panel_application_status_changed` | Panel application under review, approved, rejected, scheduled or completed |
+| `research.panel_application_status_changed` | Defense application under review, approved, rejected, scheduled (set when CRAD confirms the schedule) or completed |
 
 The first run only records the current state, so existing records do not send old events.
 
@@ -309,9 +309,9 @@ While `<PREFIX>CLIENT_SECRET` is set, the Environment Variables win: changes mad
 - CLI: `php tools/register-api-client.php payment --rotate-secret` (and `--rotate-webhook-secret` for the webhook secret). Environment Variables: put a new value in `SMS2_PAYMENT_CLIENT_SECRET`. The old secret stops working at once, so update the module app right after. Students signed in to that module may need to sign in again.
 - Rotating one module's key does not affect the other modules.
 
-## 7. Plan: Faculty accounts sync (CRAD as client of a Faculty API)
+## 7. Faculty accounts sync (CRAD as client of a Faculty API)
 
-Not built yet. In this direction CRAD is the **client** of the Faculty / HR system's API, so it can keep adviser and panel accounts up to date without typing them in by hand.
+Built and tested against the fixture; **not connected yet** (waiting on the Faculty module's endpoint and key). In this direction CRAD is the **client** of the Faculty / HR system's API, so it can keep adviser and panel accounts up to date without typing them in by hand. Code: `tools/sync-faculty.php` and `includes/faculty-directory.php`.
 
 **Settings on SMS 2** (Environment Variables or `config/local.php`):
 
@@ -323,7 +323,8 @@ Not built yet. In this direction CRAD is the **client** of the Faculty / HR syst
 ```json
 { "data": [
   { "employee_id": "EMP-0001", "full_name": "Juan Dela Cruz", "email": "juan.delacruz@example.edu",
-    "department": "BSIT", "status": "active", "roles": ["adviser", "panel"] }
+    "department": "BSIT", "college": "CCS", "highest_degree": "Doctorate", "degree_title": "DIT",
+    "status": "active", "roles": ["adviser", "panel"] }
 ] }
 ```
 
@@ -334,6 +335,8 @@ Not built yet. In this direction CRAD is the **client** of the Faculty / HR syst
 3. `status: inactive` sets the SMS 2 account to inactive (never deleted, so old CRAD records keep their names).
 4. Only CRAD faculty roles are written (`adviser`, `panel`, `grammarian`, `research_coordinator`, `research_director`). Admin roles are never changed by the sync.
 5. `--dry-run` prints what would change, and every run writes an audit log entry with counts.
+
+**Optional fields** used by the CRAD panel rule (chair holds a DIT, one CCS member, one member from another department): `college` (a CCS program such as `BSIT` also counts as CCS; override the list with the setting `crad_ccs_aliases`), `highest_degree` (`Bachelor`, `Master`, `Doctorate`) and `degree_title` (for example `DIT`). Until the Faculty API sends them, CRAD fills them when it approves a panelist (`source = manual`). A row written by the sync (`source = faculty_api`) is never overwritten by CRAD edits.
 
 ## 8. Known limits (v1)
 
