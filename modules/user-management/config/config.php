@@ -25,6 +25,7 @@ function getUserMgmtDatabaseConnection(): PDO
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,
         ]);
+        sms2ApplyDbTimezone($pdo);
     } catch (PDOException $e) {
         error_log('User Management DB connection failed: ' . $e->getMessage());
         throw new RuntimeException('User Management database unavailable. Run modules/user-management/database/install.php');
