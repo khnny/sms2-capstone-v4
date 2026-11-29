@@ -6,7 +6,7 @@
  *   php database/migrate.php
  *   php database/migrate.php --fresh
  *
- * Web (InfinityFree / no SSH):
+ * Web (no SSH):
  *   /setup/deploy-db.php?token=YOUR_SMS2_DEPLOY_TOKEN
  *
  * Environment:

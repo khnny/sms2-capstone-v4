@@ -98,7 +98,7 @@ Full rules: `docs/BRANCHING.md` in the SMS 2 repo. The portal follows the same r
 - [ ] Release: PR `develop` → `main` on SMS 2 (and on the portal after #7).
 - [ ] Add `STUDENT_PORTAL_URL=https://student.bestlinksms2portal.com` to the SMS 2 environment variables, then redeploy both apps.
 - [ ] Create the per-module keys (Registrar, Payment, Faculty, Accreditation) with `tools/register-api-client.php` or the `SMS2_<MODULE>_*` variables, and give each team its own secrets privately.
-- [ ] Rotate the FTP password (InfinityFree). The old one is hard-coded in `tools/ftp-upload.py`, so after rotating, move it out of the file (read it from an environment variable) and never commit the new one.
+- [x] InfinityFree is no longer used: its deploy and FTP tools were removed. If the account still exists, delete it or change its password, since the old one is in git history.
 - [ ] Fix the 8-hour server time issue: some saved times are 8 hours off. PHP runs in `Asia/Manila` (`config/config.php`), but the HostForge database likely runs in UTC, so values from MySQL `NOW()` and PHP `date()` disagree. Likely fix: set the session time zone to `+08:00` on every DB connection, or use one clock consistently. Check stored rows before changing old data.
 - [ ] Add a contact email to the privacy page (`privacy.html` on the landing site). **Waiting on the person for the email address.**
 - [ ] Faculty accounts sync: **planned, not built.** Plan in `docs/INTEGRATION-API.md` (PR #15): `FACULTY_API_URL` / `FACULTY_API_KEY`, `tools/sync-faculty.php` upserting by `employee_id`, mock data in `tests/fixtures/faculty-api-sample.json`. Waiting on the real endpoint and a test key from the Faculty team.

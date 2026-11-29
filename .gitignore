@@ -23,7 +23,7 @@ storage/uploads/*
 
 # Accidental nested duplicate copy
 sms2_system/
-.kilo/worktrees/
+.kilo/
 .cursor/
 /database/.installed
 /database/Home - Shortcut.lnk
