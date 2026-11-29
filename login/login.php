@@ -116,6 +116,12 @@ if ($info === '' && isset($_GET['reset'])) {
 if ($info === '' && isset($_GET['logged_out'])) {
     $info = 'You have been signed out.';
 }
+// A student account was signed out of SMS 2 (includes/student-portal-redirect.php).
+$studentPortalNotice = '';
+if (!$loginLocked && isset($_GET['student_portal']) && defined('STUDENT_PORTAL_URL') && STUDENT_PORTAL_URL !== '') {
+    require_once ROOT_PATH . '/includes/student-portal-redirect.php';
+    $studentPortalNotice = smsStudentNotAllowedMessage();
+}
 
 if ($loginLocked && $lockUntilTs <= time()) {
     $lockUntilTs = time() + smsLockoutSeconds();
@@ -1239,6 +1245,15 @@ html[data-theme="dark"] .login-glass .sms-cf-widget.is-verified {
         <?php if ($info): ?>
             <div class="alert alert-info login-alert" role="alert">
                 <?= smsIcon('info-circle', ['class' => 'me-2']) ?><?= e($info) ?>
+            </div>
+        <?php endif; ?>
+
+        <?php if ($studentPortalNotice !== ''): ?>
+            <div class="alert alert-warning login-alert" role="alert">
+                <?= smsIcon('alert-triangle', ['class' => 'me-2']) ?><?= e($studentPortalNotice) ?>
+                <div class="mt-2">
+                    <a href="<?= e((string) STUDENT_PORTAL_URL) ?>/login.php" class="alert-link">Go to the Student Portal</a>
+                </div>
             </div>
         <?php endif; ?>
 
