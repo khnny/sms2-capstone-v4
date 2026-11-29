@@ -4,8 +4,8 @@ The page at https://bestlinksms2portal.com. It links to every SMS2 subsystem.
 
 ## Add or change a subsystem link
 
-Edit `links.js`. Copy one `{ ... }` block, change `name`, `description`, `url` and `icon`, and push. HostForge redeploys it.
-Use `status: "soon"` for a subsystem that is not live yet (shown greyed out).
+Edit `links.js`. Copy one `{ ... }` block, change `name`, `description`, `url`, `icon` and optionally `quick`, and push. HostForge redeploys it.
+Use `status: "soon"` for a subsystem that is not live yet (shown in the quieter "Coming soon" row).
 
 ## Deploy on HostForge
 
