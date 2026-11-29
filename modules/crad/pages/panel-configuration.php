@@ -6,6 +6,7 @@ require_once ROOT_PATH . '/includes/authentication.php';
 require_once ROOT_PATH . '/includes/breadcrumbs.php';
 require_once __DIR__ . '/../includes/panelist-workflow.php';
 require_once ROOT_PATH . '/includes/faculty-directory.php';
+require_once ROOT_PATH . '/modules/crad/includes/panel-applications.php';
 
 requireAuth();
 if (!smsRoleAllowedForModule(['crad_officer'], 'crad')) {
@@ -389,6 +390,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         $selectedDefenseType, $venue, $start->format('Y-m-d H:i:s'), $end->format('Y-m-d H:i:s'),
                         (int) getCurrentUserId(),
                     ]);
+                    $currentScheduleId = (int) $pdo->lastInsertId();
                 }
                 $confirmAssignments = $pdo->prepare(
                     "UPDATE {$panelAssignmentsTable}
@@ -398,6 +400,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $confirmAssignments->execute([$selectedGroupId, $selectedDefenseType]);
                 $pdo->commit();
                 $notice = 'Defense schedule confirmed. The schedule is now available to the existing CRAD defense calendar.';
+                // The group's approved defense application follows the confirmed schedule.
+                $linkedApplication = cradPanelAppMarkScheduled(
+                    $pdo, $selectedGroupId, $selectedDefenseType, $currentScheduleId, $venue,
+                    $start->format('Y-m-d H:i:s'), (int) getCurrentUserId(), (string) getCurrentUserName()
+                );
+                if ($linkedApplication !== null) {
+                    $notice .= ' Defense application ' . $linkedApplication . ' is now Scheduled.';
+                }
                 $panelSync = cradSyncPoolPanelAssignments($pdo, $selectedGroupId);
                 if ($panelSync['missing_accounts'] !== []) {
                     $notice .= ' Note: ' . implode(', ', $panelSync['missing_accounts'])

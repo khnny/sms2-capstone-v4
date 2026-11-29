@@ -439,15 +439,31 @@ function smsApiPanelState(): array
     foreach (cradPanelAppDocTypes() as $type => $label) {
         $types[] = ['type' => $type, 'label' => $label, 'uploaded' => $docs[$type] ?? null];
     }
+    $defenseType = (string) ($app['defense_type'] ?? 'Final Defense');
+    $eligibility = cradPanelAppEligibility($pdo, (int) $app['research_group_id'], $defenseType);
+    $schedule = cradPanelAppSchedule($pdo, $app);
     return [
         'available' => true,
         'message' => '',
-        'max_mb' => 20,
+        'max_mb' => (int) (CRAD_PANEL_APP_MAX_BYTES / 1048576),
+        'defense_types' => array_map(
+            static fn(string $value, string $label): array => ['value' => $value, 'label' => $label],
+            array_keys(cradPanelAppDefenseTypes()),
+            array_values(cradPanelAppDefenseTypes())
+        ),
         'application' => [
             'ref' => (string) $app['application_ref'],
             'status' => (string) $app['status'],
             'status_label' => cradPanelAppStatusLabel((string) $app['status']),
             'editable' => in_array((string) $app['status'], cradPanelAppEditableStatuses(), true),
+            'defense_type' => $defenseType,
+            'eligible' => $eligibility['ok'],
+            'eligibility_message' => $eligibility['reason'],
+            'schedule' => $schedule ? [
+                'starts_at' => smsApiIsoDate($schedule['defense_datetime'] ?? null),
+                'ends_at' => smsApiIsoDate($schedule['defense_end_datetime'] ?? null),
+                'venue' => (string) ($schedule['venue'] ?? ''),
+            ] : null,
             'research_title' => (string) ($app['research_title'] ?? ''),
             'adviser_name' => (string) ($app['adviser_name'] ?? ''),
             'members_text' => (string) ($app['members_text'] ?? ''),
@@ -475,6 +491,7 @@ function smsApiPanelSubmit(string $action, array $input, array $file): array
             'research_title' => (string) ($input['research_title'] ?? ''),
             'adviser_name' => (string) ($input['adviser_name'] ?? ''),
             'members_text' => (string) ($input['members_text'] ?? ''),
+            'defense_type' => (string) ($input['defense_type'] ?? ''),
         ]),
         'upload_document' => cradPanelAppStoreDocument($pdo, $id, (string) ($input['doc_type'] ?? ''), $file),
         'submit' => cradPanelAppSubmit($pdo, $id, (int) ($_SESSION['user_id'] ?? 0), (string) ($_SESSION['user_name'] ?? '')),

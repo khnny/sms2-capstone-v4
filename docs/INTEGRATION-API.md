@@ -134,8 +134,8 @@ with `{"error":{"code":"not_submitted","message":"…"}}`; show the message to t
 | `POST me/research/title` | `research_title`, `department`, `discipline`, `research_agenda` (+ `research_agenda_others`), `primary_sdg` (`SDG 9 — Industry, …`), `justification` | `message`, `submission_id`. Sends a new form, or resends a returned one. Same gates as `modules/crad/api/send-to-adviser.php`. |
 | `GET me/research/progress` | | `available`, `message`, `max_mb`, `statuses`, `milestones` (id, name, status, progress, chapter, pending, can_submit), `history` |
 | `POST me/research/progress` | `milestone_id`, `new_progress`, `milestone_status` (`Not Started` or `Submitted for Review`), `update_title`, `accomplishments`, `problems_blockers`, `next_planned_activity`, `submission_token` (64 hex), `document` (file; required for a chapter milestone sent for review) | `message`, `update_id` |
-| `GET me/research/panel` | | `available`, `message`, `max_mb`, `application` (ref, status, editable, details, review_remarks, documents, history). Starts a draft the first time, like the SMS 2 page. |
-| `POST me/research/panel` | `action` = `save_details` (`research_title`, `adviser_name`, `members_text`), `upload_document` (`doc_type`, `document`) or `submit` | `message` |
+| `GET me/research/panel` | | `available`, `message`, `max_mb`, `defense_types` (value, label), `application` (ref, status, editable, `defense_type`, `eligible`, `eligibility_message`, `schedule` (starts_at, ends_at, venue) or null, details, review_remarks, documents, history). Starts a draft the first time, like the SMS 2 page. |
+| `POST me/research/panel` | `action` = `save_details` (`research_title`, `adviser_name`, `members_text`, optional `defense_type`: `Proposal Defense` or `Final Defense`; omitted keeps the current one), `upload_document` (`doc_type`, `document`) or `submit` | `message`. `submit` returns 422 with the reason when the group is not ready (Proposal Defense: Chapters 1-3 approved; Final Defense: adviser recommendation). |
 | `GET me/research/payment` | | `available`, `message`, `max_mb`, `stages` (Research 1 / 2: status, O.R. number, remarks, `can_upload`, `locked_reason`) |
 | `POST me/research/payment` | `stage` (`research_1` or `research_2`), `payment_file` (PNG or JPG), `or_number` (optional; read from the picture when blank) | `message` |
 | `GET me/research/clearance-form` | | `available`, `message`, `max_mb`, `stages` (id, status, `can_upload`, `locked_reason`, CRAD remarks, `form_html` = the printable form) |
@@ -172,7 +172,7 @@ SMS 2 checks the CRAD tables every run (cron, every minute) and sends one event 
 | `clearance.status_changed` | Research clearance (`kind: clearance`) or college payment (`kind: payment`) status changed |
 | `manuscript.final_approved` | Final manuscript approved |
 | `research.group_status_changed` | Research group approved, ready for assignment, or rejected |
-| `research.panel_application_status_changed` | Panel application under review, approved, rejected, scheduled or completed |
+| `research.panel_application_status_changed` | Defense application under review, approved, rejected, scheduled (set when CRAD confirms the schedule) or completed |
 
 The first run only records the current state, so existing records do not send old events.
 
