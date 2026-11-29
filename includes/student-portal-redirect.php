@@ -1,9 +1,12 @@
 <?php
 /**
  * Students do every CRAD research step in the standalone Student Portal.
- * When STUDENT_PORTAL_URL is set, a student who opens one of the old research
- * pages in SMS 2 is sent to the same step in the portal. Officers, advisers,
- * panels and coordinators are not affected, nor are API calls, AJAX or POSTs.
+ * When STUDENT_PORTAL_URL is set, a student who opens any page of the old
+ * SMS 2 student portal (modules/student-portal/pages/) is sent to the
+ * Student Portal: a research page to the same step, the dashboard and any
+ * other student page to the portal home, so the old student portal never
+ * opens in SMS 2. Officers, advisers, panels and coordinators are not
+ * affected, nor are API calls, AJAX or POSTs.
  */
 declare(strict_types=1);
 
@@ -12,6 +15,9 @@ function smsStudentPortalPageMap(): array
 {
     $hub = 'crad/index.php';
     return [
+        'dashboard.php' => 'index.php',
+        'my-profile.php' => 'profile.php',
+        'my_profile.php' => 'profile.php',
         'research-workspace.php' => $hub,
         'my-research.php' => $hub,
         'research-plan.php' => $hub,
@@ -48,8 +54,8 @@ function smsStudentPortalTarget(): ?string
     if (!str_contains($script, '/modules/student-portal/pages/')) {
         return null;
     }
-    $target = smsStudentPortalPageMap()[basename($script)] ?? null;
-    return $target === null ? null : $portal . '/' . $target;
+    // Pages with no portal match yet (grades, schedule, balance, student ID...) go to the portal home.
+    return $portal . '/' . (smsStudentPortalPageMap()[basename($script)] ?? 'index.php');
 }
 
 function smsRedirectStudentToPortal(): void
