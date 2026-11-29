@@ -215,6 +215,25 @@ if (!function_exists('smsLoginHeroImageUrl')) {
 
 date_default_timezone_set('Asia/Manila');
 
+if (!function_exists('sms2ApplyDbTimezone')) {
+    /**
+     * Make MySQL use the same clock as PHP on this connection.
+     *
+     * PHP runs in Asia/Manila, but a hosted MySQL server (HostForge) may run
+     * in UTC. Without this, NOW() / CURRENT_TIMESTAMP and PHP date() disagree
+     * by 8 hours. A numeric offset (e.g. +08:00) works even when the server
+     * has no time zone tables loaded. Failure is logged, never fatal.
+     */
+    function sms2ApplyDbTimezone(PDO $pdo): void
+    {
+        try {
+            $pdo->exec("SET time_zone = '" . date('P') . "'");
+        } catch (Throwable $e) {
+            error_log('SMS2 could not set DB session time zone: ' . $e->getMessage());
+        }
+    }
+}
+
 /**
  * Module registry — drives sidebar navigation and subsystem index cards.
  * slug: URL-safe filename (without .php)

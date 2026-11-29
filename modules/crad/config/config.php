@@ -87,6 +87,7 @@ function getCradDatabaseConnection(): PDO
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,
         ]);
+        sms2ApplyDbTimezone($pdo);
         cradEnsurePanelNotificationDeleteTrigger($pdo);
         cradCleanupPreoralEvaluationsForInvalidRegistry($pdo);
     } catch (PDOException $e) {

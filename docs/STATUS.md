@@ -109,4 +109,4 @@ Full rules: `docs/BRANCHING.md` in the SMS 2 repo. The portal follows the same r
 - Never push to `main`. Branch from `develop` and open a PR to `develop`.
 - The portal must not read the SMS 2 database or load assets from SMS 2.
 - Breaking API changes go to `api/v2`; `v1` keeps working.
-- Run tests before a PR (SMS 2): `php tests/integration_api_test.php`, `php tests/module_clients_test.php` (after PR #15), `php tools/lint-php.php`.
+- Run tests before a PR (SMS 2): `php tests/integration_api_test.php`, `php tests/module_clients_test.php`, `php tests/db_timezone_test.php`, `php tools/lint-php.php`.

@@ -25,6 +25,7 @@ function getReportsDatabaseConnection(): PDO
             PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
             PDO::ATTR_EMULATE_PREPARES   => false,
         ]);
+        sms2ApplyDbTimezone($pdo);
     } catch (PDOException $e) {
         error_log('Reports DB connection failed: ' . $e->getMessage());
         throw new RuntimeException('Reports database unavailable. Run modules/reports-analytics/database/install.php');
