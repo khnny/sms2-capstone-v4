@@ -1,6 +1,6 @@
 <?php
 /**
- * Web database migration for hosts without reliable SSH (HostForge / InfinityFree).
+ * Web database migration for hosts without reliable SSH (HostForge).
  *
  * 1. Set SMS2_DEPLOY_TOKEN in HostForge Environment Variables (preferred)
  *    or config/local.php
