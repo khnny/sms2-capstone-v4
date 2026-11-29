@@ -215,7 +215,7 @@ function requireAuth(): void
     smsEnforceModuleForceLogout();
     smsEnforcePrimaryModuleMaintenance();
     require_once __DIR__ . '/student-portal-redirect.php';
-    smsRedirectStudentToPortal();
+    smsBlockStudentFromSms2();
 }
 
 function getCurrentUserName(): string

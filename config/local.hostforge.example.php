@@ -29,7 +29,7 @@
 // Auto-detect BASE_URL when the app is at the web root.
 // define('BASE_URL', '');
 
-// Standalone Student Portal: students who open a CRAD research page are sent there.
+// Standalone Student Portal: student accounts are not allowed in SMS 2 and are pointed there.
 // (Or set the STUDENT_PORTAL_URL environment variable.)
 // define('STUDENT_PORTAL_URL', 'https://student.your-domain.com');
 
