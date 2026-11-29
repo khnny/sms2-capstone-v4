@@ -5,6 +5,7 @@ require_once __DIR__ . '/../config/config.php';
 require_once ROOT_PATH . '/includes/authentication.php';
 require_once ROOT_PATH . '/includes/security.php';
 require_once ROOT_PATH . '/modules/crad/includes/panelist-workflow.php';
+require_once ROOT_PATH . '/includes/faculty-directory.php';
 
 $pdo = cradDb();
 if (!$pdo instanceof PDO) {
@@ -13,34 +14,65 @@ if (!$pdo instanceof PDO) {
 }
 cradEnsurePanelistWorkflowSchema($pdo);
 
+const PANELIST_INSTITUTION = 'Bestlink College of the Philippines';
+
+// A signed-in faculty member applies from their own account (internal applicant):
+// name and email come from the account, and the application is found by user, not by private link.
+$facultyProfile = null;
+$sessionUserId = (int) (getCurrentUserId() ?? 0);
+if ($sessionUserId > 0 && smsFacultyIsFacultyRole(getCurrentUserRoleKey()) && !cradUserIsExternalPanelist($pdo, $sessionUserId)) {
+    $facultyProfile = smsFacultyProfileForUser($pdo, $sessionUserId);
+}
+$isInternal = $facultyProfile !== null;
+
 $errors = [];
 $notice = '';
 $application = null;
 $applicationData = [];
 $documents = [];
+
+$loadApplicationDocuments = static function (PDO $pdo, int $applicationId): array {
+    $docStmt = $pdo->prepare(
+        'SELECT document_type, original_name, file_size, uploaded_at
+         FROM `crad_panel_application_documents` WHERE application_id = ?'
+    );
+    $docStmt->execute([$applicationId]);
+    $byType = [];
+    foreach (($docStmt->fetchAll(PDO::FETCH_ASSOC) ?: []) as $doc) {
+        $byType[(string) $doc['document_type']] = $doc;
+    }
+    return $byType;
+};
+$findInternalApplication = static function (PDO $pdo, int $userId): ?array {
+    $stmt = $pdo->prepare('SELECT * FROM `crad_panelist_applications` WHERE user_id = ? ORDER BY id DESC LIMIT 1');
+    $stmt->execute([$userId]);
+    return $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+};
+
 $token = trim((string) ($_GET['resume'] ?? ''));
 $validToken = preg_match('/^[a-f0-9]{64}$/', $token) === 1;
-if ($validToken) {
+if ($isInternal) {
+    $token = '';
+    $application = $findInternalApplication($pdo, $sessionUserId);
+} elseif ($validToken) {
     $stmt = $pdo->prepare('SELECT * FROM `crad_panelist_applications` WHERE resume_token_hash = ? LIMIT 1');
     $stmt->execute([hash('sha256', $token)]);
     $application = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
-    if ($application) {
-        $applicationData = json_decode((string) $application['application_data'], true) ?: [];
-        $docStmt = $pdo->prepare(
-            'SELECT document_type, original_name, file_size, uploaded_at
-             FROM `crad_panel_application_documents` WHERE application_id = ?'
-        );
-        $docStmt->execute([(int) $application['id']]);
-        foreach (($docStmt->fetchAll(PDO::FETCH_ASSOC) ?: []) as $doc) {
-            $documents[(string) $doc['document_type']] = $doc;
-        }
-    } else {
+    if (!$application) {
         $errors[] = 'That private application link is invalid or has expired.';
+    } elseif ((string) ($application['applicant_type'] ?? 'external') === 'internal') {
+        $application = null;
+        $errors[] = 'This application belongs to a faculty account. Sign in to that account to open it.';
     }
+}
+if ($application) {
+    $applicationData = json_decode((string) $application['application_data'], true) ?: [];
+    $documents = $loadApplicationDocuments($pdo, (int) $application['id']);
 }
 
 $fields = [
     'applicant_name', 'applicant_email', 'applicant_phone', 'institution', 'college_department', 'position',
+    'college', 'degree_level', 'degree_title',
     'primary_specialization', 'secondary_specialization', 'research_areas', 'expertise_keywords',
     'years_research_experience', 'teaching_professional_experience', 'highest_degree',
     'professional_experience', 'research_experience', 'previous_panelist_experience',
@@ -51,6 +83,21 @@ $form = [];
 foreach ($fields as $field) {
     $form[$field] = (string) ($applicationData[$field] ?? '');
 }
+if ($isInternal) {
+    // Prefill from the account and the faculty directory (filled by the Faculty module sync when connected).
+    $form['applicant_name'] = $facultyProfile['full_name'];
+    $form['applicant_email'] = $facultyProfile['email'];
+    $form['institution'] = PANELIST_INSTITUTION;
+    $form['college_department'] = $form['college_department'] !== '' ? $form['college_department'] : $facultyProfile['department'];
+    if ($form['college'] === '' && $facultyProfile['college'] !== '') {
+        $form['college'] = smsFacultyIsCcs($facultyProfile['college']) ? 'CCS' : 'OTHER';
+        if ($form['college'] === 'OTHER' && $form['college_department'] === '') {
+            $form['college_department'] = $facultyProfile['college'];
+        }
+    }
+    $form['degree_level'] = $form['degree_level'] !== '' ? $form['degree_level'] : $facultyProfile['degree_level'];
+    $form['degree_title'] = $form['degree_title'] !== '' ? $form['degree_title'] : $facultyProfile['degree_title'];
+}
 $form['defense_preferences'] = is_array($applicationData['defense_preferences'] ?? null)
     ? implode(', ', array_filter(array_map('trim', array_map('strval', $applicationData['defense_preferences']))))
     : (string) ($applicationData['defense_preferences'] ?? '');
@@ -59,12 +106,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!csrfVerify()) {
         $errors[] = 'Your security token expired. Refresh the page and try again.';
     }
-    $postedToken = trim((string) ($_POST['resume_token'] ?? ''));
+    $postedToken = $isInternal ? '' : trim((string) ($_POST['resume_token'] ?? ''));
     if ($postedToken !== '' && preg_match('/^[a-f0-9]{64}$/', $postedToken) !== 1) {
         $errors[] = 'The application link is invalid.';
     }
     $application = null;
-    if ($postedToken !== '') {
+    if ($isInternal) {
+        $application = $findInternalApplication($pdo, $sessionUserId);
+        if ($application && !in_array((string) $application['status'], ['Draft', 'Request Revision'], true)) {
+            $errors[] = 'This application is no longer editable.';
+        }
+    } elseif ($postedToken !== '') {
         $stmt = $pdo->prepare('SELECT * FROM `crad_panelist_applications` WHERE resume_token_hash = ? LIMIT 1');
         $stmt->execute([hash('sha256', $postedToken)]);
         $application = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
@@ -85,6 +137,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $form[$field] = trim((string) $value);
         }
     }
+    if ($isInternal) {
+        // Identity of an internal applicant always comes from the signed-in account.
+        $form['applicant_name'] = $facultyProfile['full_name'];
+        $form['applicant_email'] = $facultyProfile['email'];
+        $form['institution'] = PANELIST_INSTITUTION;
+        if (!in_array($form['college'], ['CCS', 'OTHER'], true)) {
+            $form['college'] = '';
+        }
+    } else {
+        $form['college'] = 'EXTERNAL';
+    }
+    $form['degree_level'] = smsFacultyNormalizeDegreeLevel($form['degree_level']);
+    $form['degree_title'] = mb_substr($form['degree_title'], 0, 80);
+    if ($form['highest_degree'] === '' && $form['degree_title'] !== '') {
+        $form['highest_degree'] = trim($form['degree_level'] . ' · ' . $form['degree_title'], ' ·');
+    }
 
     $action = (string) ($_POST['application_action'] ?? 'draft');
     if (!in_array($action, ['draft', 'submit'], true)) {
@@ -101,12 +169,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'primary_specialization' => 'Primary specialization',
             'research_areas' => 'Research areas or expertise',
             'years_research_experience' => 'Years of research experience',
-            'highest_degree' => 'Highest degree or qualification',
+            'degree_level' => 'Highest degree level',
+            'degree_title' => 'Degree title (for example DIT, PhD, MIT)',
             'qualified_areas' => 'Areas qualified to serve as a panelist',
         ] as $field => $label) {
             if ($form[$field] === '') {
                 $errors[] = $label . ' is required.';
             }
+        }
+        if ($isInternal && $form['college'] === '') {
+            $errors[] = 'Choose whether you are CCS faculty or faculty of another department.';
         }
         foreach (['applicant_email'] as $field) {
             if ($form[$field] !== '' && filter_var($form[$field], FILTER_VALIDATE_EMAIL) === false) {
@@ -188,10 +260,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $reference = 'PA-' . date('Y') . '-' . strtoupper(bin2hex(random_bytes(3)));
                 $stmt = $pdo->prepare(
                     'INSERT INTO `crad_panelist_applications`
-                        (application_ref, resume_token_hash, applicant_name, applicant_email, status, application_data)
-                     VALUES (?, ?, ?, ?, ?, ?)'
+                        (application_ref, resume_token_hash, applicant_name, applicant_email, status, application_data, applicant_type, user_id)
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
                 );
-                $stmt->execute([$reference, hash('sha256', $token), $form['applicant_name'], $form['applicant_email'], 'Draft', $dataJson]);
+                $stmt->execute([
+                    $reference, hash('sha256', $token), $form['applicant_name'], $form['applicant_email'], 'Draft', $dataJson,
+                    $isInternal ? 'internal' : 'external', $isInternal ? $sessionUserId : null,
+                ]);
                 $applicationId = (int) $pdo->lastInsertId();
                 $oldStatus = null;
             }
@@ -220,14 +295,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $stmt->execute([$applicationId]);
                 cradPanelApplicationHistory($pdo, $applicationId, $oldStatus, 'Submitted', null, $form['applicant_name'], 'Application submitted for review.');
                 $pdo->commit();
-                header('Location: ' . BASE_URL . '/login/panelist-application.php?resume=' . rawurlencode($token) . '&submitted=1');
+                header('Location: ' . BASE_URL . '/login/panelist-application.php?' . ($isInternal ? '' : 'resume=' . rawurlencode($token) . '&') . 'submitted=1');
                 exit;
             }
             if ($oldStatus === null) {
                 cradPanelApplicationHistory($pdo, $applicationId, null, 'Draft', null, $form['applicant_name'], 'Application draft created.');
             }
             $pdo->commit();
-            header('Location: ' . BASE_URL . '/login/panelist-application.php?resume=' . rawurlencode($token) . '&saved=1');
+            header('Location: ' . BASE_URL . '/login/panelist-application.php?' . ($isInternal ? '' : 'resume=' . rawurlencode($token) . '&') . 'saved=1');
             exit;
         } catch (Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -241,10 +316,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 if (isset($_GET['submitted'])) {
-    $notice = 'Your application has been submitted. Keep this private link to track its status or respond to a revision request.';
+    $notice = $isInternal
+        ? 'Your application has been submitted. Open this page from your account to track its status.'
+        : 'Your application has been submitted. Keep this private link to track its status or respond to a revision request.';
 } elseif (isset($_GET['saved'])) {
-    $notice = 'Your draft is saved. Keep this private link to return to your application.';
+    $notice = $isInternal
+        ? 'Your draft is saved. Open this page from your account to continue.'
+        : 'Your draft is saved. Keep this private link to return to your application.';
 }
+$editUrl = BASE_URL . '/login/panelist-application.php' . ($isInternal ? '' : '?resume=' . rawurlencode($token));
 $status = (string) ($application['status'] ?? 'Draft');
 $readOnly = $application && !in_array($status, ['Draft', 'Request Revision'], true);
 ?><!doctype html>
@@ -261,14 +341,23 @@ $readOnly = $application && !in_array($status, ['Draft', 'Request Revision'], tr
             <span class="panel-app-brand-mark">BCP</span>
             <span><strong>Research &amp; Development</strong><small>Panelist application</small></span>
         </a>
-        <a class="panel-app-login" href="<?= e(BASE_URL . '/login/login.php') ?>">Return to sign in</a>
+        <?php if ($isInternal): ?>
+            <a class="panel-app-login" href="<?= e(BASE_URL . '/dashboard/index.php') ?>">Back to dashboard</a>
+        <?php else: ?>
+            <a class="panel-app-login" href="<?= e(BASE_URL . '/login/login.php') ?>">Return to sign in</a>
+        <?php endif; ?>
     </header>
     <main class="panel-app-main">
         <section class="panel-app-intro">
             <span class="panel-app-eyebrow">Bestlink College of the Philippines</span>
             <h1>Apply to become a Research Panelist</h1>
-            <p>Submit your professional background, research expertise, and availability for CRAD review. Approved applicants are added to the institutional panelist pool and considered for future defense panel assignments.</p>
-            <div class="panel-app-trust"><span aria-hidden="true">✓</span> This application supports panelist qualification review only; it does not assign a research group or defense.</div>
+            <?php if ($isInternal): ?>
+                <p>You are applying as <strong>faculty</strong> with your account (<?= e($facultyProfile['email']) ?>). Your name and email come from your account. CRAD verifies your department and degree before you can be assigned.</p>
+            <?php else: ?>
+                <p>Submit your professional background, research expertise, and availability for CRAD review. Approved applicants receive a panel account and are considered for defense panel assignments.</p>
+                <p class="panel-app-help">Bestlink faculty: <a href="<?= e(BASE_URL . '/login/login.php') ?>">sign in</a> first and open "Apply as Panelist" so your account details are filled in for you.</p>
+            <?php endif; ?>
+            <div class="panel-app-trust"><span aria-hidden="true">✓</span> CRAD panels follow one rule: the chair holds a DIT, one member is CCS faculty, and one member is faculty from another department.</div>
         </section>
         <?php if ($notice !== ''): ?><div class="panel-app-alert success" role="status"><?= e($notice) ?></div><?php endif; ?>
         <?php foreach ($errors as $error): ?><div class="panel-app-alert error" role="alert"><?= e($error) ?></div><?php endforeach; ?>
@@ -276,7 +365,9 @@ $readOnly = $application && !in_array($status, ['Draft', 'Request Revision'], tr
             <section class="panel-app-status-card">
                 <div><span class="panel-app-eyebrow">Application reference</span><strong><?= e((string) $application['application_ref']) ?></strong></div>
                 <span class="panel-app-status status-<?= e(strtolower(str_replace(' ', '-', $status))) ?>"><?= e($status) ?></span>
-                <p>Application status is separate from panel assignment and defense scheduling. Save the private URL in your browser to check this application later.</p>
+                <p><?= $isInternal
+                    ? 'Application status is separate from panel assignment and defense scheduling. Open this page from your account to check it later.'
+                    : 'Application status is separate from panel assignment and defense scheduling. Save the private URL in your browser to check this application later.' ?></p>
             </section>
         <?php endif; ?>
 
@@ -298,11 +389,20 @@ $readOnly = $application && !in_array($status, ['Draft', 'Request Revision'], tr
                 <h2>Applicant profile</h2>
                 <p class="panel-app-help">Provide your professional and institutional details for CRAD review.</p>
                 <div class="panel-app-grid">
-                    <label>Full name <input name="applicant_name" required value="<?= e($form['applicant_name']) ?>"></label>
-                    <label>Email address <input type="email" name="applicant_email" required value="<?= e($form['applicant_email']) ?>"></label>
+                    <label>Full name <input name="applicant_name" required value="<?= e($form['applicant_name']) ?>" <?= $isInternal ? 'readonly' : '' ?>></label>
+                    <label>Email address <input type="email" name="applicant_email" required value="<?= e($form['applicant_email']) ?>" <?= $isInternal ? 'readonly' : '' ?>></label>
                     <label>Contact number <input name="applicant_phone" required value="<?= e($form['applicant_phone']) ?>"></label>
-                    <label>Institution <input name="institution" required value="<?= e($form['institution']) ?>"></label>
-                    <label>College / department <input name="college_department" required value="<?= e($form['college_department']) ?>"></label>
+                    <label>Institution <input name="institution" required value="<?= e($form['institution']) ?>" <?= $isInternal ? 'readonly' : '' ?>></label>
+                    <?php if ($isInternal): ?>
+                    <label>Department type
+                        <select name="college" required>
+                            <option value="">Choose one</option>
+                            <option value="CCS" <?= $form['college'] === 'CCS' ? 'selected' : '' ?>>CCS faculty (College of Computer Studies)</option>
+                            <option value="OTHER" <?= $form['college'] === 'OTHER' ? 'selected' : '' ?>>Faculty of another department</option>
+                        </select>
+                    </label>
+                    <?php endif; ?>
+                    <label><?= $isInternal ? 'Department name (for example BSIT, CBA, CoE)' : 'College / department' ?> <input name="college_department" required value="<?= e($form['college_department']) ?>"></label>
                     <label>Position / academic rank <input name="position" required value="<?= e($form['position']) ?>"></label>
                 </div>
             </section>
@@ -324,7 +424,17 @@ $readOnly = $application && !in_array($status, ['Draft', 'Request Revision'], tr
                 <h2>Professional and panelist qualifications</h2>
                 <p class="panel-app-help">Describe your relevant credentials, research background, and experience in review or defense settings.</p>
                 <div class="panel-app-grid">
-                    <label>Highest degree / educational qualification <input name="highest_degree" required value="<?= e($form['highest_degree']) ?>"></label>
+                    <label>Highest degree level
+                        <select name="degree_level" required>
+                            <option value="">Choose one</option>
+                            <?php foreach (SMS_FACULTY_DEGREE_LEVELS as $level): ?>
+                                <option value="<?= e($level) ?>" <?= $form['degree_level'] === $level ? 'selected' : '' ?>><?= e($level) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </label>
+                    <label>Degree title <input name="degree_title" list="degreeTitleOptions" required maxlength="80" placeholder="e.g. DIT, PhD, MIT" value="<?= e($form['degree_title']) ?>"></label>
+                    <datalist id="degreeTitleOptions"><option value="DIT"><option value="PhD"><option value="EdD"><option value="DBA"><option value="MIT"><option value="MSIT"><option value="MSCS"><option value="MBA"><option value="MAEd"></datalist>
+                    <label class="wide">Degree details (school, field, year) <input name="highest_degree" value="<?= e($form['highest_degree']) ?>" placeholder="e.g. Doctor in Information Technology, 2019"></label>
                     <label class="wide">Professional experience <textarea name="professional_experience" rows="3"><?= e($form['professional_experience']) ?></textarea></label>
                     <label class="wide">Research experience <textarea name="research_experience" rows="3"><?= e($form['research_experience']) ?></textarea></label>
                     <label class="wide">Previous panelist or thesis defense experience <textarea name="previous_panelist_experience" rows="3"><?= e($form['previous_panelist_experience']) ?></textarea></label>
@@ -384,9 +494,13 @@ $readOnly = $application && !in_array($status, ['Draft', 'Request Revision'], tr
         <?php elseif ($application): ?>
             <section class="panel-app-card">
                 <span class="panel-app-eyebrow">Application tracking</span><h2><?= $status === 'Approved' ? 'Application approved' : ($status === 'Rejected' ? 'Application decision' : 'Application received') ?></h2>
-                <p><?= $status === 'Approved' ? 'You are now eligible for panel configuration. Approval does not automatically assign you to a research group or create a panelist account.' : 'Your application and review status are shown below.' ?></p>
+                <p><?= $status === 'Approved'
+                    ? ($isInternal
+                        ? 'You are in the panelist pool. Defenses assigned to you appear under Assigned Defenses in your account.'
+                        : 'You are in the panelist pool. CRAD emailed you how to sign in to your panel account. Defenses assigned to you appear there.')
+                    : 'Your application and review status are shown below.' ?></p>
                 <?php if (in_array($status, ['Draft', 'Request Revision'], true)): ?>
-                    <a class="panel-app-button primary" href="<?= e(BASE_URL . '/login/panelist-application.php?resume=' . rawurlencode($token)) ?>">Edit application</a>
+                    <a class="panel-app-button primary" href="<?= e($editUrl) ?>">Edit application</a>
                 <?php endif; ?>
                 <ol class="panel-app-history"><?php
                     $historyStmt = $pdo->prepare('SELECT old_status, new_status, actor_name, note, created_at FROM `crad_panel_application_history` WHERE application_id = ? ORDER BY id DESC');

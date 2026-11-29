@@ -309,9 +309,9 @@ While `<PREFIX>CLIENT_SECRET` is set, the Environment Variables win: changes mad
 - CLI: `php tools/register-api-client.php payment --rotate-secret` (and `--rotate-webhook-secret` for the webhook secret). Environment Variables: put a new value in `SMS2_PAYMENT_CLIENT_SECRET`. The old secret stops working at once, so update the module app right after. Students signed in to that module may need to sign in again.
 - Rotating one module's key does not affect the other modules.
 
-## 7. Plan: Faculty accounts sync (CRAD as client of a Faculty API)
+## 7. Faculty accounts sync (CRAD as client of a Faculty API)
 
-Not built yet. In this direction CRAD is the **client** of the Faculty / HR system's API, so it can keep adviser and panel accounts up to date without typing them in by hand.
+Built and tested against the fixture; **not connected yet** (waiting on the Faculty module's endpoint and key). In this direction CRAD is the **client** of the Faculty / HR system's API, so it can keep adviser and panel accounts up to date without typing them in by hand. Code: `tools/sync-faculty.php` and `includes/faculty-directory.php`.
 
 **Settings on SMS 2** (Environment Variables or `config/local.php`):
 
@@ -323,7 +323,8 @@ Not built yet. In this direction CRAD is the **client** of the Faculty / HR syst
 ```json
 { "data": [
   { "employee_id": "EMP-0001", "full_name": "Juan Dela Cruz", "email": "juan.delacruz@example.edu",
-    "department": "BSIT", "status": "active", "roles": ["adviser", "panel"] }
+    "department": "BSIT", "college": "CCS", "highest_degree": "Doctorate", "degree_title": "DIT",
+    "status": "active", "roles": ["adviser", "panel"] }
 ] }
 ```
 
@@ -334,6 +335,8 @@ Not built yet. In this direction CRAD is the **client** of the Faculty / HR syst
 3. `status: inactive` sets the SMS 2 account to inactive (never deleted, so old CRAD records keep their names).
 4. Only CRAD faculty roles are written (`adviser`, `panel`, `grammarian`, `research_coordinator`, `research_director`). Admin roles are never changed by the sync.
 5. `--dry-run` prints what would change, and every run writes an audit log entry with counts.
+
+**Optional fields** used by the CRAD panel rule (chair holds a DIT, one CCS member, one member from another department): `college` (a CCS program such as `BSIT` also counts as CCS; override the list with the setting `crad_ccs_aliases`), `highest_degree` (`Bachelor`, `Master`, `Doctorate`) and `degree_title` (for example `DIT`). Until the Faculty API sends them, CRAD fills them when it approves a panelist (`source = manual`). A row written by the sync (`source = faculty_api`) is never overwritten by CRAD edits.
 
 ## 8. Known limits (v1)
 

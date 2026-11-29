@@ -5,6 +5,7 @@ require_once __DIR__ . '/../../../config/config.php';
 require_once ROOT_PATH . '/includes/authentication.php';
 require_once ROOT_PATH . '/includes/breadcrumbs.php';
 require_once __DIR__ . '/../includes/panelist-workflow.php';
+require_once ROOT_PATH . '/includes/faculty-directory.php';
 
 requireAuth();
 if (!smsRoleAllowedForModule(['crad_officer'], 'crad')) {
@@ -19,6 +20,7 @@ if (!$pdo instanceof PDO) {
 }
 cradEnsurePanelistWorkflowSchema($pdo);
 cradEnsurePanelistAssignmentSchema($pdo);
+cradExpireExternalPanelistAccounts($pdo);
 $panelAssignmentsTable = sms2_quote_table(crad_table('panel_pool_assignments'));
 $pdo->exec(
     "UPDATE `crad_panelist_pool` p
@@ -141,16 +143,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $placeholders = implode(',', array_fill(0, count($poolIds), '?'));
                 $poolStmt = $pdo->prepare(
-                    "SELECT p.id, p.panel_status, p.defense_preferences, a.status AS application_status
+                    "SELECT p.*, a.status AS application_status
                        FROM `crad_panelist_pool` p
                        JOIN `crad_panelist_applications` a ON a.id = p.application_id
                       WHERE p.id IN ({$placeholders})"
                 );
                 $poolStmt->execute($poolIds);
+                $selectedPoolRows = $poolStmt->fetchAll(PDO::FETCH_ASSOC) ?: [];
                 $qualifiedIds = [];
-                foreach ($poolStmt->fetchAll(PDO::FETCH_ASSOC) as $poolRow) {
+                $today = date('Y-m-d');
+                foreach ($selectedPoolRows as $poolRow) {
                     if ($poolRow['application_status'] === 'Approved'
                         && in_array($poolRow['panel_status'], ['Eligible', 'Available', 'Assigned'], true)
+                        && (empty($poolRow['access_expires_at']) || (string) $poolRow['access_expires_at'] >= $today)
                         && cradPanelistQualifiedForDefenseType($poolRow, $selectedDefenseType)) {
                         $qualifiedIds[] = (int) $poolRow['id'];
                     }
@@ -159,7 +164,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $expectedIds = $poolIds;
                 sort($expectedIds);
                 if ($qualifiedIds !== $expectedIds) {
-                    throw new RuntimeException('Only approved, eligible panelists may be assigned.');
+                    throw new RuntimeException('Only approved, eligible panelists with active access may be assigned.');
+                }
+                $compositionErrors = cradPanelCompositionErrors($selectedPoolRows, $chairPoolId);
+                if ($compositionErrors !== []) {
+                    throw new RuntimeException('Panel rule not met: ' . implode(' ', $compositionErrors));
                 }
 
                 $deactivate = $pdo->prepare(
@@ -276,6 +285,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $gateLimits = cradPanelSizeLimits($selectedDefenseType);
                 if (count($assignedPanelists) < $gateLimits['min'] || count($assignedPanelists) > $gateLimits['max'] || count($chairs) !== 1) {
                     throw new RuntimeException('Configure ' . $gateLimits['min'] . ' to ' . $gateLimits['max'] . ' approved panelists and exactly one panel chair before scheduling.');
+                }
+                $compositionErrors = cradPanelCompositionErrors($assignedPanelists, (int) array_values($chairs)[0]['id']);
+                if ($compositionErrors !== []) {
+                    throw new RuntimeException('Panel rule not met: ' . implode(' ', $compositionErrors) . ' Update the panel in step 1 first.');
                 }
 
                 foreach ($assignedPanelists as $panelist) {
@@ -563,23 +576,38 @@ renderBreadcrumbs($breadcrumbs);
                     <input type="hidden" name="research_group_id" value="<?= $selectedGroupId ?>">
                     <input type="hidden" name="defense_type" value="<?= e($selectedDefenseType) ?>">
                     <p class="small text-muted">Choose <?= (int) cradPanelSizeLimits($selectedDefenseType)['min'] ?> to <?= (int) cradPanelSizeLimits($selectedDefenseType)['max'] ?> approved pool panelists. Expertise, qualifications, preferred defense types, and availability are shown to help the officer decide. These are recommendations, not automatic decisions.</p>
+                    <div class="alert alert-light border small py-2" role="note">
+                        <strong>Panel rule</strong> (checked when you save):
+                        <ol class="mb-0 ps-3">
+                            <li><span class="badge text-bg-success">DIT · can chair</span> The chair holds a CRAD-verified DIT (faculty or external).</li>
+                            <li><span class="badge text-bg-primary">CCS faculty</span> At least one member is CCS faculty.</li>
+                            <li><span class="badge text-bg-info">Other dept</span> At least one member is faculty from another department of the school.</li>
+                        </ol>
+                    </div>
                     <?php if ($panelists): ?>
                         <div class="table-responsive">
                             <table class="table table-sm align-middle">
                                 <thead><tr><th>Select</th><th>Panelist qualification profile</th><th>Chair</th></tr></thead>
                                 <tbody>
-                                <?php foreach ($panelists as $panelist): $pid = (int) $panelist['id']; ?>
+                                <?php foreach ($panelists as $panelist):
+                                    $pid = (int) $panelist['id'];
+                                    $expired = !empty($panelist['access_expires_at']) && (string) $panelist['access_expires_at'] < date('Y-m-d');
+                                    $selectable = in_array($panelist['panel_status'], ['Eligible', 'Available', 'Assigned'], true) && !$expired;
+                                    $canChair = $selectable && cradPanelistIsVerifiedDit($panelist);
+                                ?>
                                     <tr>
-                                        <td><input class="form-check-input" type="checkbox" name="panel_pool_ids[]" value="<?= $pid ?>" <?= in_array($pid, $assignedIds, true) ? 'checked' : '' ?> <?= !in_array($panelist['panel_status'], ['Eligible', 'Available', 'Assigned'], true) ? 'disabled' : '' ?> aria-label="Select <?= e((string) $panelist['applicant_name']) ?>"></td>
+                                        <td><input class="form-check-input" type="checkbox" name="panel_pool_ids[]" value="<?= $pid ?>" <?= in_array($pid, $assignedIds, true) ? 'checked' : '' ?> <?= !$selectable ? 'disabled' : '' ?> aria-label="Select <?= e((string) $panelist['applicant_name']) ?>"></td>
                                         <td>
-                                            <strong><?= e((string) $panelist['applicant_name']) ?></strong>
+                                            <strong><?= e(smsFacultyDisplayName((string) $panelist['applicant_name'], cradPanelistIsVerifiedDit($panelist) ? (string) $panelist['degree_title'] : '')) ?></strong>
                                             <span class="badge text-bg-light"><?= e((string) $panelist['panel_status']) ?></span>
+                                            <?php foreach (cradPanelistBadges($panelist) as $badge): ?><span class="badge text-bg-<?= e($badge['tone']) ?>"><?= e($badge['label']) ?></span> <?php endforeach; ?>
+                                            <?php if ($expired): ?><span class="badge text-bg-danger">Access expired <?= e((string) $panelist['access_expires_at']) ?></span><?php endif; ?>
                                             <div class="small text-muted"><?= e((string) $panelist['institution']) ?> · <?= e((string) $panelist['department']) ?> · <?= e((string) $panelist['position']) ?></div>
                                             <div class="small">Expertise: <?= e(trim((string) $panelist['primary_specialization'] . ' / ' . (string) $panelist['secondary_specialization'], ' /')) ?></div>
                                             <div class="small text-muted"><?= e((string) $panelist['years_research_experience']) ?> years research experience · Prefers: <?= e((string) $panelist['defense_preferences']) ?></div>
                                             <div class="small text-muted">Availability: <?= e((string) $panelist['available_days']) ?> <?= e((string) $panelist['available_time_ranges']) ?></div>
                                         </td>
-                                        <td><input class="form-check-input" type="radio" name="chair_pool_id" value="<?= $pid ?>" <?= $chairId === $pid ? 'checked' : '' ?> <?= !in_array($panelist['panel_status'], ['Eligible', 'Available', 'Assigned'], true) ? 'disabled' : '' ?> aria-label="Designate <?= e((string) $panelist['applicant_name']) ?> as chair"></td>
+                                        <td><input class="form-check-input" type="radio" name="chair_pool_id" value="<?= $pid ?>" <?= $chairId === $pid ? 'checked' : '' ?> <?= !$canChair ? 'disabled title="Only a CRAD-verified DIT can chair"' : '' ?> aria-label="Designate <?= e((string) $panelist['applicant_name']) ?> as chair"></td>
                                     </tr>
                                 <?php endforeach; ?>
                                 </tbody>
