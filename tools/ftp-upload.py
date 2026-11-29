@@ -5,9 +5,12 @@ from ftplib import FTP_TLS, error_perm
 
 HOSTS = ['ftpupload.net', 'ftp.epizy.com']
 USER = 'if0_42794375'
-PASS = 'HVfvZIn3gF8RfyR'
+PASS = os.environ.get('SMS2_FTP_PASS', '')
 LOCAL = r'C:\xampp\htdocs\sms2_deploy_staging'
 REMOTE_ROOT = '/htdocs'
+
+if not PASS:
+    sys.exit('Set SMS2_FTP_PASS to the InfinityFree FTP password first.')
 
 def upload_tree(ftp, local_dir, remote_dir):
     try:

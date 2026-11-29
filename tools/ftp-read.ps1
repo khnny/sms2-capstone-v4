@@ -2,7 +2,8 @@ param([string]$RemotePath = '/.override')
 
 $FtpHost = 'ftpupload.net'
 $FtpUser = 'if0_42794375'
-$FtpPass = 'HVfvZIn3gF8RfyR'
+$FtpPass = $env:SMS2_FTP_PASS
+if (-not $FtpPass) { Write-Error 'Set SMS2_FTP_PASS to the InfinityFree FTP password first.'; exit 1 }
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true }
