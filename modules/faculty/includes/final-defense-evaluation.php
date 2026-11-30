@@ -9,7 +9,7 @@ require_once ROOT_PATH . '/modules/crad/config/config.php';
 function finalDefenseRequirePanelMember(): void
 {
     requireAuth();
-    if (!smsIsPanelDefenseRole()) {
+    if (!smsCanActAsPanelist()) {
         http_response_code(403);
         exit('Forbidden');
     }

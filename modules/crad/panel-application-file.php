@@ -1,6 +1,7 @@
 <?php
 /**
- * Serves a panel application document to CRAD staff and to the group's own student. Path-checked, no listing.
+ * Serves a defense application document to CRAD officers, the group's students and the group's adviser.
+ * Older (replaced) versions are served too, so CRAD can compare. Path-checked, no listing.
  */
 require_once __DIR__ . '/../../config/config.php';
 require_once ROOT_PATH . '/includes/authentication.php';
@@ -21,22 +22,19 @@ $stmt = $pdo->prepare(
       WHERE d.id = ? LIMIT 1"
 );
 $stmt->execute([$docId]);
-$doc = $stmt->fetch();
-$role = getCurrentUserRoleKey();
-$isStaff = in_array($role, ['crad_officer'], true);
-$isOwner = $role === 'student' && $doc && strcasecmp((string) $doc['student_id'], (string) ($_SESSION['student_id'] ?? '')) === 0;
-if (!$doc || (!$isStaff && !$isOwner)) {
+$doc = $stmt->fetch(PDO::FETCH_ASSOC);
+if (!$doc || !cradPanelAppCanDownload($pdo, $doc, getCurrentUserRoleKey(), (int) (getCurrentUserId() ?? 0), strtoupper(trim((string) ($_SESSION['student_id'] ?? ''))))) {
     http_response_code(404);
     exit('File not found.');
 }
-$base = realpath(ROOT_PATH . '/storage/uploads/panel_applications');
-$path = realpath($base . '/' . basename((string) $doc['stored_name']));
+$base = realpath(cradPanelAppUploadDir());
+$path = $base !== false ? realpath($base . '/' . basename((string) $doc['stored_name'])) : false;
 if ($base === false || $path === false || strncmp($path, $base, strlen($base)) !== 0 || !is_file($path)) {
     http_response_code(404);
     exit('File not found.');
 }
 header('Content-Type: ' . $doc['mime']);
 header('Content-Length: ' . filesize($path));
-header('Content-Disposition: inline; filename="' . str_replace('"', '', (string) $doc['original_name']) . '"');
+header('Content-Disposition: inline; filename="' . str_replace(['"', "\r", "\n"], '', (string) $doc['original_name']) . '"');
 header('X-Content-Type-Options: nosniff');
 readfile($path);

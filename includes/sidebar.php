@@ -452,6 +452,23 @@ $cradResearchWorkspaceSlugs = [
                     }
                     $accountNavGroups = ['Research Workspace' => [$workspaceItem]] + $filteredGroups;
                 }
+                // Panelist registry: faculty without the panel role reach their panel duties here,
+                // and faculty who are not panelists yet can apply from their own account.
+                if (!in_array($roleKey, ['panel', 'department_chair'], true)) {
+                    require_once ROOT_PATH . '/includes/faculty-directory.php';
+                    if (smsFacultyIsFacultyRole($roleKey)) {
+                        if (smsCanActAsPanelist()) {
+                            $accountNavGroups['PANEL DEFENSE'] = $panelNavGroups['DEFENSE'];
+                        } else {
+                            $accountNavGroups['PANEL DEFENSE'] = [[
+                                'slug' => 'panelist-application',
+                                'href' => BASE_URL . '/login/panelist-application.php',
+                                'icon' => 'fa-user-plus',
+                                'label' => 'Apply as Panelist',
+                            ]];
+                        }
+                    }
+                }
                 $facultyWorkspaceFirstGroup = true;
                 ?>
                 <li class="nav-item sidebar-home-item">

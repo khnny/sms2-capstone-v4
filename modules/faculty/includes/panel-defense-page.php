@@ -10,7 +10,7 @@ require_once ROOT_PATH . '/modules/crad/includes/chapter-evaluation-workflow.php
 function panelRequirePanelMember(): void
 {
     requireAuth();
-    if (!smsIsPanelDefenseRole()) {
+    if (!smsCanActAsPanelist()) {
         http_response_code(403);
         exit('Forbidden');
     }
@@ -164,7 +164,7 @@ function panelDefenseRows(bool $history = false): array
 
 function chapterPanelCanAccessSubmission(PDO $crad, array $submission): bool
 {
-    if (!smsIsPanelDefenseRole()) {
+    if (!smsCanActAsPanelist()) {
         return false;
     }
 

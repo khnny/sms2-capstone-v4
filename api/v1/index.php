@@ -214,15 +214,15 @@ try {
                     $_SERVER['REMOTE_ADDR'] = $visitorIp;
                 }
                 $result = $grant === 'password'
-                    ? smsApiPasswordLogin($client, apiInputString('username'), (is_scalar(apiInput()['password'] ?? null) ? (string) apiInput()['password'] : ''))
-                    : smsApiMfaVerify($client, apiInputString('mfa_token'), apiInputString('method'), apiInputString('code'));
+                    ? smsApiPasswordLogin($client, apiInputString('username'), (is_scalar(apiInput()['password'] ?? null) ? (string) apiInput()['password'] : ''), apiInputString('device_token'))
+                    : smsApiMfaVerify($client, apiInputString('mfa_token'), apiInputString('method'), apiInputString('code'), filter_var(apiInput()['remember'] ?? false, FILTER_VALIDATE_BOOLEAN));
                 if (!empty($result['mfa'])) {
                     apiRespond(200, ['mfa_required' => true] + $result['mfa']);
                 }
                 if (empty($result['ok'])) {
                     apiError((int) $result['status'], (string) $result['error'], (string) $result['message']);
                 }
-                apiRespond(200, smsApiIssueTokens($client, $result['user']));
+                apiRespond(200, smsApiIssueTokens($client, $result['user']) + ($result['device'] ?? []));
             }
             if ($grant === 'refresh_token') {
                 $result = smsApiRefreshTokens($client, apiInputString('refresh_token'));

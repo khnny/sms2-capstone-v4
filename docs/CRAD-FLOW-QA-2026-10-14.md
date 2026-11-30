@@ -54,3 +54,26 @@ The grant suite checks the return result but does not prove a student revised at
 ## Outcome
 
 The completed flows above passed in a disposable local fixture environment. Whole-system E2E readiness remains **INCONCLUSIVE — REQUIRED TESTS ARE BLOCKED**; the full continuous lifecycle and HostForge were not verified. Standard migration and reminder schema mismatches need investigation, while the earlier confirmed receipt-parser failures still require fixes. No application code was changed during baseline flow testing.
+
+## Update — 29 November 2026
+
+Re-checked on `develop` (commit `73d7f9d`) with disposable local databases only.
+
+| Earlier finding | Now | Evidence |
+|---|---|---|
+| `database/migrate.php` on a new database failed with 1068 Multiple primary key defined | **Resolved.** A fresh database migrates (23 SMS2 + 65 CRAD statements), and a repeat run is skipped after schema validation. | `php database/migrate.php` against an empty `crad_qa_` database; `tests/deployment_migration_test.php` PASS (69 checks) |
+| Deadline reminders blocked: `crad_research_group_members.research_stage` missing | **Schema resolved.** The column exists after a fresh migration (default `research_1`). `tests/deadline_reminders_test.py` was not re-run here (no Python on this machine). | `SHOW COLUMNS FROM crad_research_group_members` after migration |
+
+New PHP tests from the open process PRs. Each passed against a freshly migrated schema, and all three passed together after a trial merge of the three branches:
+
+| PR | Flow | Test | Result |
+|---|---|---|---|
+| #28 | Panelist registry: faculty/external applications, CRAD credential check, external accounts and expiry, DIT chair + CCS + other-department rule, Faculty sync hook | `tests/panelist_registry_test.php` | 50 checks |
+| #29 | Defense application: readiness gate, Scheduled set by the confirmed schedule, reschedule note, completion after the defense, document versions, download access | `tests/defense_application_test.php` | 35 checks |
+| #30 | AI analyzer: prompt wrapping, cache by file hash, hourly limit, schema | `tests/ai_analyzer_test.php` | 18 checks (no AI calls) |
+
+`tests/panel_application_test.py` is superseded by `tests/defense_application_test.php`: it drives the SMS 2 student page, which signs students out now that they use the Student Portal.
+
+New columns from these PRs are added at runtime by each feature's schema helper (outside transactions), not in `crad_db.sql`. That is deliberate. Migration validation only checks columns listed in the SQL file, so adding them there would make a recorded live database fail validation before the app adds them.
+
+**Still not verified:** one continuous journey from group registration through title approval, chapters, both defenses, final manuscript, clearance and repository on a single record; real OpenAI calls; e-mail delivery; and HostForge itself.

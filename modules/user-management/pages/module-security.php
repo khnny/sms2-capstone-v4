@@ -337,6 +337,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
+    // A lost or stolen laptop: make every remembered device of the user ask for the email code again.
+    if ($action === 'admin_trusted_forget') {
+        require_once ROOT_PATH . '/includes/trusted-devices.php';
+        $targetId = (int) ($_POST['target_user_id'] ?? 0);
+        $allowedIds = array_map(static fn($u) => (int) $u['id'], smsUsersForModuleReset($postModule));
+        $trustedPdo = smsTrustedDevicesDb();
+        if ($targetId <= 0 || !in_array($targetId, $allowedIds, true) || $trustedPdo === null) {
+            $_SESSION['flash_sec_error'] = 'Select a valid user.';
+        } else {
+            $removed = smsTrustedDevicesRevokeAll($trustedPdo, $targetId);
+            logActivity('update', 'Forgot remembered sign-in devices of ' . smsUserLogLabel($targetId), $postModule);
+            $_SESSION['flash_sec_success'] = $removed > 0
+                ? 'Forgot ' . $removed . ' remembered device(s). The user gets an email code at the next sign-in.'
+                : 'That user has no remembered devices.';
+        }
+        $_SESSION['um_sec_panel'] = 'authenticator';
+        header('Location: ' . $returnUrl, true, 303);
+        exit;
+    }
+
+    if (str_starts_with($action, 'admin_auth_') && !smsAuthenticatorFeatureEnabled()) {
+        $_SESSION['flash_sec_error'] = 'The Authenticator app is turned off; sign-in uses an email code.';
+        $_SESSION['um_sec_panel'] = 'authenticator';
+        header('Location: ' . $returnUrl, true, 303);
+        exit;
+    }
+
     if ($action === 'admin_auth_disable') {
         $targetId = (int) ($_POST['target_user_id'] ?? 0);
         $allowedIds = array_map(static fn($u) => (int) $u['id'], smsUsersForModuleReset($postModule));
@@ -505,10 +532,14 @@ if (!$hasModule) {
     $minLen = (int) smsSetting('min_password_length', '8');
     $singleResetUser = count($resetUsers) === 1 ? $resetUsers[0] : null;
     $authUsers = [];
+    $authFeatureOn = smsAuthenticatorFeatureEnabled();
+    require_once ROOT_PATH . '/includes/trusted-devices.php';
+    $trustedPdo = $authFeatureOn ? null : smsTrustedDevicesDb();
     foreach ($resetUsers as $u) {
         $uid = (int) $u['id'];
         $auth = smsAuthenticatorGet($uid);
         $u['authenticator_enabled'] = $auth && !empty($auth['enabled']);
+        $u['trusted_count'] = $trustedPdo ? count(smsTrustedDevicesForUser($trustedPdo, $uid)) : 0;
         $u['passkey_count'] = smsPasskeyCount($uid);
         $u['passkeys'] = smsPasskeysForUser($uid);
         $authUsers[] = $u;
@@ -648,7 +679,7 @@ renderBreadcrumbs($breadcrumbs);
                                                 <span class="badge bg-danger"><?= $pending ?> pending</span>
                                             <?php endif; ?>
                                         </h2>
-                                        <p class="sms-sec-lead mb-0 mt-1">Activity Logs · Passwords · Authenticator</p>
+                                        <p class="sms-sec-lead mb-0 mt-1">Activity Logs · Passwords · <?= e(smsSignInSecurityLabel()) ?></p>
                                     </div>
                                 </div>
                                 <?= smsIcon('chevron-right', ['class' => 'text-sms-primary', 'aria-hidden' => 'true', 'style' => 'opacity:.55;font-size:.75rem;']) ?>
@@ -694,7 +725,7 @@ renderBreadcrumbs($breadcrumbs);
             </li>
             <li class="nav-item" role="presentation">
                 <button type="button" class="nav-link" data-sec-tab="authenticator" data-sec-tab-card="authenticator" role="tab" aria-controls="panel-authenticator">
-                    <?= smsIcon('fingerprint', ['class' => 'me-1']) ?>Authenticator &amp; Passkey
+                    <?= smsIcon('fingerprint', ['class' => 'me-1']) ?><?= e(smsSignInSecurityLabel()) ?>
                 </button>
             </li>
             <li class="nav-item" role="presentation">
@@ -1068,7 +1099,7 @@ renderBreadcrumbs($breadcrumbs);
                         <div class="sms-sec-card-head border-0 pb-2 mb-0">
                             <div class="sms-sec-card-title">
                                 <span class="sms-sec-icon"><?= smsIcon('fingerprint', ['aria-hidden' => 'true']) ?></span>
-                                <h2 class="h5 fw-bold mb-0"><?= e($moduleLabel) ?> — Authenticator &amp; Passkey</h2>
+                                <h2 class="h5 fw-bold mb-0"><?= e($moduleLabel) ?> — <?= e(smsSignInSecurityLabel()) ?></h2>
                             </div>
                         </div>
                     </div>
@@ -1077,7 +1108,7 @@ renderBreadcrumbs($breadcrumbs);
                             <thead>
                                 <tr>
                                     <th>User</th>
-                                    <th>Auth</th>
+                                    <th><?= $authFeatureOn ? 'Auth' : 'Remembered devices' ?></th>
                                     <th style="min-width:14rem;">Passkeys</th>
                                     <th class="text-end">Actions</th>
                                 </tr>
@@ -1101,9 +1132,13 @@ renderBreadcrumbs($breadcrumbs);
                                                 <div class="small text-muted"><?= e($u['email'] ?: $u['username']) ?></div>
                                             </td>
                                             <td>
+                                                <?php if ($authFeatureOn): ?>
                                                 <span class="badge <?= $on ? 'text-bg-success' : 'text-bg-secondary' ?>">
                                                     <?= $on ? 'On' : 'Off' ?>
                                                 </span>
+                                                <?php else: ?>
+                                                <span class="badge <?= (int) $u['trusted_count'] > 0 ? 'text-bg-primary' : 'text-bg-secondary' ?>"><?= (int) $u['trusted_count'] ?></span>
+                                                <?php endif; ?>
                                             </td>
                                             <td>
                                                 <?php if ($pkCount === 0): ?>
@@ -1145,7 +1180,25 @@ renderBreadcrumbs($breadcrumbs);
                                                 <?php endif; ?>
                                             </td>
                                             <td class="text-end text-nowrap">
-                                                <?php if ($on): ?>
+                                                <?php if (!$authFeatureOn): ?>
+                                                    <?php if ((int) $u['trusted_count'] > 0): ?>
+                                                    <form method="POST" action="<?= e($focusUrl($moduleKey)) ?>" class="d-inline-block">
+                                                        <?= csrfField() ?>
+                                                        <input type="hidden" name="module_key" value="<?= e($moduleKey) ?>">
+                                                        <input type="hidden" name="action" value="admin_trusted_forget">
+                                                        <input type="hidden" name="target_user_id" value="<?= (int) $u['id'] ?>">
+                                                        <button type="submit"
+                                                                class="sms-sec-btn sms-sec-btn-danger"
+                                                                data-sms-confirm="Forget every remembered device of <?= e($displayName) ?>? They will need an email code at the next sign-in on each device."
+                                                                data-sms-confirm-title="Forget remembered devices?"
+                                                                data-sms-confirm-ok="Yes, forget">
+                                                            <?= smsIcon('trash-alt', ['aria-hidden' => 'true']) ?>Forget devices
+                                                        </button>
+                                                    </form>
+                                                    <?php else: ?>
+                                                    <span class="small text-muted">—</span>
+                                                    <?php endif; ?>
+                                                <?php elseif ($on): ?>
                                                     <form method="POST" action="<?= e($focusUrl($moduleKey)) ?>" class="d-inline-block">
                                                         <?= csrfField() ?>
                                                         <input type="hidden" name="module_key" value="<?= e($moduleKey) ?>">

@@ -1077,6 +1077,28 @@ function cradDefensePhaseForType(string $defenseType): ?string
  *
  * @return array{synced:int, missing_accounts:string[]}
  */
+/**
+ * How a pool panelist is matched to an account: by the linked user_id (panelist registry),
+ * falling back to the email for older pool rows without one.
+ */
+function cradPoolUserJoinSql(): string
+{
+    static $hasUserId = null;
+    if ($hasUserId === null) {
+        try {
+            $pdo = cradDb();
+            $hasUserId = $pdo instanceof PDO
+                && $pdo->query("SHOW COLUMNS FROM `crad_panelist_pool` LIKE 'user_id'")->fetch() !== false;
+        } catch (Throwable $e) {
+            $hasUserId = false;
+        }
+    }
+
+    return $hasUserId
+        ? '((pp.user_id IS NOT NULL AND u.id = pp.user_id) OR (pp.user_id IS NULL AND LOWER(u.email) = LOWER(pp.applicant_email)))'
+        : 'LOWER(u.email) = LOWER(pp.applicant_email)';
+}
+
 function cradSyncPoolPanelAssignments(PDO $pdo, ?int $groupId = null): array
 {
     $result = ['synced' => 0, 'missing_accounts' => []];
@@ -1096,7 +1118,7 @@ function cradSyncPoolPanelAssignments(PDO $pdo, ?int $groupId = null): array
                           AND s.defense_type = pa.defense_type
                         ORDER BY s.id DESC LIMIT 1
                   )
-                LEFT JOIN sms2_users u ON LOWER(u.email) = LOWER(pp.applicant_email)
+                LEFT JOIN sms2_users u ON " . cradPoolUserJoinSql() . "
                 WHERE pa.assignment_status = 'Confirmed'";
         $params = [];
         if ($groupId !== null && $groupId > 0) {

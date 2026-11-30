@@ -223,8 +223,20 @@ function smsAuthenticatorGet(int $userId): ?array
     ];
 }
 
+/**
+ * The Authenticator app feature is off by default (setting authenticator_enabled): sign-in and sensitive
+ * actions use the email code instead. Stored authenticators are kept, so turning it back on restores them.
+ */
+function smsAuthenticatorFeatureEnabled(): bool
+{
+    return function_exists('smsSetting') && smsSetting('authenticator_enabled', '0') === '1';
+}
+
 function smsAuthenticatorIsEnabled(int $userId): bool
 {
+    if (!smsAuthenticatorFeatureEnabled()) {
+        return false;
+    }
     $row = smsAuthenticatorGet($userId);
     return $row !== null && !empty($row['enabled']) && $row['secret'] !== '';
 }
@@ -296,9 +308,18 @@ function smsAuthenticatorDisable(int $userId): bool
 
 function smsAuthenticatorVerifyLogin(int $userId, string $code): bool
 {
+    if (!smsAuthenticatorFeatureEnabled()) {
+        return false;
+    }
     $row = smsAuthenticatorGet($userId);
     if (!$row || empty($row['enabled'])) {
         return false;
     }
     return smsTotpVerify($row['secret'], $code);
+}
+
+/** Name of the sign-in security section: "Authenticator & Passkey" or, with the app off, "Devices & Passkey". */
+function smsSignInSecurityLabel(): string
+{
+    return smsAuthenticatorFeatureEnabled() ? 'Authenticator & Passkey' : 'Devices & Passkey';
 }

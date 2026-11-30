@@ -58,6 +58,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $authActions = [
         'auth_turn_on', 'auth_request_setup', 'auth_send_setup_otp', 'auth_confirm_enable',
         'auth_cancel_setup', 'auth_disable', 'auth_turn_off_start', 'auth_disable_show_code', 'auth_disable_cancel',
+        'trusted_forget_all',
     ];
     if (in_array($action, $authActions, true)) {
         $result = smsHandleAuthenticatorPost($userId, $action, $_POST, (string) ($_SESSION['user_email'] ?? ''));
@@ -371,7 +372,7 @@ require_once ROOT_PATH . '/includes/layout-start.php';
         $baseUrl . '?tab=security',
         csrfField(),
         csrfToken(),
-        'Authenticator & Passkey',
+        smsSignInSecurityLabel(),
         'Manage login second factors for your Super Admin account.'
     );
     ?>

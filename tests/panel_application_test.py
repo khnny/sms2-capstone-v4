@@ -1,4 +1,8 @@
-"""Panel Application test (To-Do P1.1). Uses a zz_test_ student group, a zz_test_ student, and a zz_test_ CRAD officer,
+"""SUPERSEDED by tests/defense_application_test.php: students now use the Student Portal (they are signed out of
+SMS 2 pages), "Scheduled" is set by confirming the defense schedule, and submitting needs a ready group. Kept for
+reference; it no longer matches the flow.
+
+Panel Application test (To-Do P1.1). Uses a zz_test_ student group, a zz_test_ student, and a zz_test_ CRAD officer,
 all removed at the end.
 
 Flow: a student fills in the details, uploads the manuscript and approval sheet, submits. CRAD starts the review,

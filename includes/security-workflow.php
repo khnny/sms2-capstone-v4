@@ -224,6 +224,78 @@ function smsOtpResendMaxBurst(): int
     return max(2, min(8, (int) smsSetting('otp_resend_max', '3')));
 }
 
+/**
+ * Every sign-in asks for an email code (setting login_email_otp, default on).
+ * Break-glass: SMS2_LOGIN_OTP=off in the environment turns it off when mail is broken,
+ * so nobody is locked out of the system.
+ */
+function smsLoginOtpRequired(): bool
+{
+    $env = function_exists('sms2_env_first') ? (string) (sms2_env_first(['SMS2_LOGIN_OTP']) ?? '') : (string) getenv('SMS2_LOGIN_OTP');
+    if (in_array(strtolower(trim($env)), ['off', '0', 'false', 'no'], true)) {
+        return false;
+    }
+
+    return smsSetting('login_email_otp', '1') === '1';
+}
+
+/** "juandelacruz@gmail.com" -> "ju**********@gmail.com": shows where the code went without revealing the address. */
+function smsMaskEmail(string $email): string
+{
+    $email = trim($email);
+    if (!str_contains($email, '@')) {
+        return '';
+    }
+    [$local, $domain] = explode('@', $email, 2);
+    $keep = mb_strlen($local) > 2 ? 2 : 1;
+
+    return mb_substr($local, 0, $keep) . str_repeat('*', max(1, mb_strlen($local) - $keep)) . '@' . $domain;
+}
+
+/**
+ * Resend limits from the database, so opening a new browser session does not reset them.
+ * @return array{ok: bool, error: string, wait_seconds: int, locked: bool}
+ */
+function smsOtpDbResendCheck(int $userId, string $purpose): array
+{
+    $pdo = db();
+    if (!$pdo) {
+        return ['ok' => true, 'error' => '', 'wait_seconds' => 0, 'locked' => false];
+    }
+    $window = max(600, smsCodeChallengeLockSeconds());
+    try {
+        $stmt = $pdo->prepare(
+            'SELECT TIMESTAMPDIFF(SECOND, MAX(created_at), NOW()) AS last_age,
+                    SUM(created_at >= DATE_SUB(NOW(), INTERVAL ? SECOND)) AS recent
+               FROM `sms2_security_otps` WHERE user_id = ? AND purpose = ?'
+        );
+        $stmt->execute([$window, $userId, $purpose]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: [];
+    } catch (Throwable $e) {
+        return ['ok' => true, 'error' => '', 'wait_seconds' => 0, 'locked' => false];
+    }
+    $format = static fn(int $s): string => function_exists('smsFormatDuration') ? smsFormatDuration($s) : ($s . 's');
+    $cooldown = smsOtpResendCooldownSeconds();
+    if ($row['last_age'] !== null && (int) $row['last_age'] < $cooldown) {
+        $wait = max(1, $cooldown - (int) $row['last_age']);
+        return ['ok' => false, 'error' => 'Please wait ' . $format($wait) . ' before requesting another code.', 'wait_seconds' => $wait, 'locked' => false];
+    }
+    // The first code plus the allowed resends.
+    if ((int) ($row['recent'] ?? 0) >= smsOtpResendMaxBurst() + 1) {
+        return ['ok' => false, 'error' => 'Too many code requests. Please try again later (' . $format($window) . ').', 'wait_seconds' => $window, 'locked' => true];
+    }
+
+    return ['ok' => true, 'error' => '', 'wait_seconds' => 0, 'locked' => false];
+}
+
+/** Seconds until another code may be sent (0 when allowed now), for the resend button. */
+function smsOtpResendWaitSeconds(int $userId, string $purpose): int
+{
+    $session = smsCheckOtpResendAllowed($userId, $purpose);
+
+    return !empty($session['ok']) ? 0 : (int) ($session['wait_seconds'] ?? 0);
+}
+
 function smsCodeGateSessionKey(int $userId, string $purpose): string
 {
     return 'u' . max(0, $userId) . '|' . strtolower(trim($purpose));
@@ -387,7 +459,7 @@ function smsCheckOtpResendAllowed(int $userId, string $purpose): array
         ];
     }
 
-    return ['ok' => true, 'error' => '', 'wait_seconds' => 0, 'locked' => false];
+    return smsOtpDbResendCheck($userId, $purpose);
 }
 
 function smsMarkOtpResend(int $userId, string $purpose): void

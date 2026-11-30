@@ -81,6 +81,34 @@ function smsIsPanelDefenseRole(?string $roleKey = null): bool
     return in_array($roleKey, ['panel', 'department_chair'], true);
 }
 
+/**
+ * True when the signed-in user may open the panel defense pages: a panel role, or a faculty
+ * account (for example an adviser) that CRAD approved as a panelist in the panelist pool.
+ * The pages themselves only list defenses assigned to this user.
+ */
+function smsCanActAsPanelist(): bool
+{
+    if (smsIsPanelDefenseRole()) {
+        return true;
+    }
+    static $cache = [];
+    $userId = (int) (getCurrentUserId() ?? 0);
+    if ($userId <= 0) {
+        return false;
+    }
+    if (array_key_exists($userId, $cache)) {
+        return $cache[$userId];
+    }
+    require_once ROOT_PATH . '/includes/faculty-directory.php';
+    if (!smsFacultyIsFacultyRole(getCurrentUserRoleKey())) {
+        return $cache[$userId] = false;
+    }
+    require_once ROOT_PATH . '/modules/crad/includes/panelist-workflow.php';
+    $pdo = function_exists('cradDb') ? cradDb() : null;
+
+    return $cache[$userId] = $pdo instanceof PDO && cradUserIsApprovedPanelist($pdo, $userId);
+}
+
 function smsPanelDefenseWorkflowPaths(): array
 {
     return [
@@ -1104,7 +1132,7 @@ function requireModuleAccess(string $moduleKey): void
                 }
             }
         }
-        if (smsIsPanelDefenseRole($roleKey)) {
+        if (smsIsPanelDefenseRole($roleKey) || smsCanActAsPanelist()) {
             foreach (smsPanelDefenseWorkflowPaths() as $allowedPath) {
                 if (str_ends_with($scriptPath, $allowedPath)) {
                     return;
@@ -1749,7 +1777,7 @@ function smsRegisterSuccessfulLogin(array $user): void
  *
  * @return array{ok:bool,code:string,message:string,alert:string,show_reset:bool,locked:bool,locked_until:?string}
  */
-function smsLoginAttempt(string $username, string $password): array
+function smsLoginAttempt(string $username, string $password, bool $sendEmailCode = true): array
 {
     $pack = static function (
         string $code,
@@ -1921,19 +1949,33 @@ function smsLoginAttempt(string $username, string $password): array
     }
 
     require_once __DIR__ . '/totp.php';
-    if (smsAuthenticatorIsEnabled((int) $user['id'])) {
-        // Password OK — require Authenticator / email OTP before full session
+    require_once __DIR__ . '/security-workflow.php';
+    require_once __DIR__ . '/trusted-devices.php';
+    $userId = (int) $user['id'];
+    $authenticatorOn = smsAuthenticatorIsEnabled($userId);
+    // Password OK. Every account confirms with an email code, unless this browser was remembered
+    // (or the Authenticator feature is on for the user).
+    $needsCode = $authenticatorOn || (smsLoginOtpRequired() && !smsTrustedDeviceCookieValidFor($userId));
+    if ($needsCode) {
         $_SESSION['pending_2fa'] = [
-            'user_id' => (int) $user['id'],
+            'user_id' => $userId,
             'username' => $username,
             'at' => time(),
-            'method' => 'authenticator',
+            'method' => $authenticatorOn ? 'authenticator' : 'email',
         ];
         smsClearLoginThrottle($username);
+        $message = 'Enter your Authenticator code or email OTP to finish signing in.';
+        if (!$authenticatorOn && $sendEmailCode) {
+            $issued = smsIssueOtpToEmail($userId, 'login_2fa', 'System', SMS2_OTP_TTL_MINUTES, 'login verification');
+            $_SESSION['pending_2fa']['email_sent'] = !empty($issued['emailed']);
+            $_SESSION['pending_2fa']['email_masked'] = smsMaskEmail((string) ($issued['to'] ?? $user['email'] ?? ''));
+            $_SESSION['pending_2fa']['email_error'] = empty($issued['emailed']) ? (string) ($issued['error'] ?? '') : '';
+            $message = 'Enter the code we emailed you to finish signing in.';
+        }
         return [
             'ok' => false,
             'code' => 'needs_2fa',
-            'message' => 'Enter your Authenticator code or email OTP to finish signing in.',
+            'message' => $message,
             'alert' => 'info',
             'show_reset' => false,
             'locked' => false,
