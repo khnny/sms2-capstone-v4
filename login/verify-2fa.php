@@ -1,12 +1,10 @@
 <?php
 /**
- * SMS 2 – Login step 2: Authenticator code or email OTP
+ * SMS 2 – Login step 2: the email code (and the Authenticator app only when that feature is turned on).
  *
- * Mode toggle:
- *  - authenticator (default when enabled): enter app code; button → email
- *  - email: enter emailed code; button → switch back to authenticator
- *
- * Wrong codes / resends are rate-limited (temporary lock).
+ * The code is emailed as soon as the password is accepted. It expires after SMS2_OTP_TTL_MINUTES and
+ * works once. Resends wait for the cooldown and are limited; wrong codes lock for a while.
+ * "Remember this device" skips the email code on this browser until it expires.
  */
 require_once __DIR__ . '/../config/config.php';
 require_once ROOT_PATH . '/includes/authentication.php';
@@ -14,6 +12,7 @@ require_once ROOT_PATH . '/includes/totp.php';
 require_once ROOT_PATH . '/includes/mail.php';
 require_once ROOT_PATH . '/includes/security-workflow.php';
 require_once ROOT_PATH . '/includes/security-ui.php';
+require_once ROOT_PATH . '/includes/trusted-devices.php';
 
 if (isAuthenticated()) {
     header('Location: ' . smsPostLoginRedirectUrl());
@@ -96,10 +95,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if (!empty($issued['show_local']) && !empty($issued['code'])) {
                 $_SESSION['flash_2fa_otp'] = (string) $issued['code'];
             }
+            $_SESSION['pending_2fa']['email_masked'] = smsMaskEmail((string) ($issued['to'] ?? ''));
             $_SESSION['flash_2fa_info'] = !empty($issued['emailed'])
-                ? 'A login code was emailed to ' . $issued['to'] . '. Enter that email code below.'
-                : 'Could not email OTP' . ($issued['error'] !== '' ? ': ' . $issued['error'] : '')
-                    . '. Use the on-screen code if shown.';
+                ? 'A new code was emailed to ' . smsMaskEmail((string) $issued['to']) . '. Earlier codes no longer work.'
+                : 'Could not email the code' . ($issued['error'] !== '' ? ': ' . $issued['error'] : '') . '.';
         } else {
             $_SESSION['flash_2fa_error'] = (string) ($issued['error'] !== '' ? $issued['error'] : 'Could not send email OTP.');
         }
@@ -159,6 +158,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = (string) ($pending['username'] ?? '');
     $result = smsCompleteLoginSession($user, $username);
     if (!empty($result['ok'])) {
+        if (!empty($_POST['remember_device'])) {
+            smsTrustedDeviceRememberBrowser($userId);
+        }
         require_once ROOT_PATH . '/includes/module-controls.php';
         if (smsIsSystemInMaintenance() && !smsCanBypassSystemControls()) {
             logout();
@@ -181,6 +183,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $codeGate = smsGetCodeGate($userId, $purpose);
 $isLocked = !empty($codeGate['locked']);
 $isEmailMode = $method === 'email';
+$maskedEmail = (string) ($_SESSION['pending_2fa']['email_masked'] ?? smsMaskEmail((string) ($user['email'] ?? '')));
+// Result of the code sent automatically after the password, shown once.
+if ($isEmailMode && array_key_exists('email_sent', $_SESSION['pending_2fa'])) {
+    if (!empty($_SESSION['pending_2fa']['email_sent'])) {
+        $info = $info !== '' ? $info : 'We emailed a 6-digit code to ' . $maskedEmail . '. It expires in ' . SMS2_OTP_TTL_MINUTES . ' minutes.';
+    } elseif ($error === '') {
+        $sendError = (string) ($_SESSION['pending_2fa']['email_error'] ?? '');
+        if (str_starts_with($sendError, 'Please wait')) {
+            // Signed in again within the cooldown: the code sent a moment ago still works.
+            $info = 'We already emailed a code to ' . $maskedEmail . ' a moment ago. Use that code, or resend when the timer ends.';
+        } else {
+            $error = 'We could not email your code' . ($sendError !== '' ? ': ' . $sendError : '.') . ' Use "Resend code" below.';
+        }
+    }
+    unset($_SESSION['pending_2fa']['email_sent'], $_SESSION['pending_2fa']['email_error']);
+}
+$resendWait = $isEmailMode ? smsOtpResendWaitSeconds($userId, $purpose) : 0;
+$rememberDays = smsTrustedDeviceDays();
 $pageTitle = 'Verify Sign In';
 $bodyClass = 'login-page';
 require_once ROOT_PATH . '/includes/header.php';
@@ -246,8 +266,8 @@ body.login-page {
         <h1>Verify it’s you</h1>
         <?php if ($isEmailMode): ?>
             <p class="auth-lead">
-                Enter the 6-digit code we sent to your <strong>email</strong>.
-                This is an email code — not your Authenticator app code.
+                Enter the 6-digit code we sent to <strong><?= e($maskedEmail !== '' ? $maskedEmail : 'your email') ?></strong>.
+                The code expires in <?= (int) SMS2_OTP_TTL_MINUTES ?> minutes and works once.
             </p>
         <?php else: ?>
             <p class="auth-lead">
@@ -301,6 +321,12 @@ body.login-page {
                         : 'Use the 6-digit code from your Authenticator app.',
                 ]) ?>
             </div>
+            <div class="form-check mb-3 text-start">
+                <input class="form-check-input" type="checkbox" name="remember_device" value="1" id="rememberDevice">
+                <label class="form-check-label small" for="rememberDevice">
+                    Remember this device for <?= (int) $rememberDays ?> days. Don't use this on a shared or public computer.
+                </label>
+            </div>
             <button type="submit" class="btn btn-auth-primary w-100 mb-2">
                 <?= smsIcon('check', ['class' => 'me-2']) ?>Verify &amp; sign in
             </button>
@@ -320,10 +346,30 @@ body.login-page {
             <form method="POST" class="mb-2">
                 <?= csrfField() ?>
                 <input type="hidden" name="action" value="use_email">
-                <button type="submit" class="btn btn-outline-secondary w-100">
-                    <?= smsIcon('paper-plane', ['class' => 'me-2']) ?>Resend email code
+                <button type="submit" class="btn btn-outline-secondary w-100" id="resendCodeBtn"
+                        data-wait="<?= (int) $resendWait ?>" <?= $resendWait > 0 ? 'disabled' : '' ?>>
+                    <?= smsIcon('paper-plane', ['class' => 'me-2']) ?><span data-resend-label>Resend code<?= $resendWait > 0 ? ' in ' . (int) $resendWait . 's' : '' ?></span>
                 </button>
             </form>
+            <script>
+            (function () {
+                var btn = document.getElementById('resendCodeBtn');
+                if (!btn) return;
+                var left = parseInt(btn.getAttribute('data-wait') || '0', 10);
+                var label = btn.querySelector('[data-resend-label]');
+                if (!(left > 0) || !label) return;
+                var timer = setInterval(function () {
+                    left -= 1;
+                    if (left <= 0) {
+                        clearInterval(timer);
+                        btn.disabled = false;
+                        label.textContent = 'Resend code';
+                    } else {
+                        label.textContent = 'Resend code in ' + left + 's';
+                    }
+                }, 1000);
+            })();
+            </script>
         <?php elseif (!$isLocked): ?>
             <form method="POST" class="mb-2">
                 <?= csrfField() ?>

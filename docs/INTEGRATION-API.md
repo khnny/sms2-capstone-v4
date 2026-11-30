@@ -79,9 +79,9 @@ Base: `<SMS2>/api/v1/` (with mod_rewrite) or `<SMS2>/api/v1/index.php/` (always 
 |---|---|---|
 | `POST auth/token` | `grant_type=authorization_code`, `code`, `redirect_uri` | `access_token`, `token_type`, `expires_in`, `refresh_token`, `user` |
 | `POST auth/token` | `grant_type=refresh_token`, `refresh_token` | same, with a new refresh token |
-| `POST auth/token` | `grant_type=password`, `username`, `password`, `client_ip` (the visitor's IP) | same as above, or `{"mfa_required":true,"mfa_token":"…","methods":["authenticator","email"],"expires_in":600}` when the account has an Authenticator |
-| `POST auth/token` | `grant_type=mfa_code`, `mfa_token`, `method` (`authenticator` or `email`), `code`, `client_ip` | same as the first row |
-| `POST auth/mfa/email` | `mfa_token`, `client_ip` | `{"data":{"sent_to":"ju****@bestlink.edu.ph"}}` (emails a 6-digit login code) |
+| `POST auth/token` | `grant_type=password`, `username`, `password`, `client_ip` (the visitor's IP), optional `device_token` | same as above when the device is remembered; otherwise `{"mfa_required":true,"mfa_token":"…","methods":["email"],"expires_in":600,"email_sent":true,"sent_to":"ju****@gmail.com","email_message":""}`. The email code is sent right away. `methods` includes `authenticator` only while that feature is turned on. |
+| `POST auth/token` | `grant_type=mfa_code`, `mfa_token`, `method` (`email`), `code`, `client_ip`, optional `remember` (`true`) | same as the first row; with `remember`, also `device_token` and `device_expires_in` (seconds). Keep `device_token` like a password (HttpOnly cookie) and send it with the next password grant. |
+| `POST auth/mfa/email` | `mfa_token`, `client_ip` | `{"data":{"sent_to":"ju****@bestlink.edu.ph"}}` (emails a new 6-digit code; 60 s cooldown, 3 per sign-in, also limited per account). 429 `too_many_requests` while the cooldown runs: the code sent earlier still works. |
 | `POST auth/revoke` | `refresh_token` | `{"data":{"revoked":true}}` |
 | `POST auth/ticket` (Bearer) | `path=/modules/student-portal/pages/submit-chapters.php` | `{"data":{"url":"…/login/sso-launch.php?ticket=…","expires_in":60}}` |
 
@@ -90,8 +90,8 @@ Base: `<SMS2>/api/v1/` (with mod_rewrite) or `<SMS2>/api/v1/index.php/` (always 
 The Student Portal has its own login form. It never stores passwords: it sends what the student typed
 server-to-server to `auth/token` with its client secret, and SMS 2 checks it with the same code as the
 SMS 2 login page (`smsLoginAttempt`): failed-attempt lockout, per-IP throttle (using `client_ip`),
-inactive accounts and audit logs all apply. Students with an Authenticator get an `mfa_token` (10 minutes)
-and finish with `grant_type=mfa_code`; wrong codes are counted per challenge. Errors: `invalid_grant`
+inactive accounts and audit logs all apply. Every sign-in then needs a 6-digit email code (5 minutes, one use): the student gets an `mfa_token` (10 minutes)
+and finishes with `grant_type=mfa_code`; wrong codes are counted per challenge. A device remembered with `remember` skips the code until it expires (setting `trusted_device_days`, default 30) or the password changes. Errors: `invalid_grant`
 (wrong login, message says attempts left), `locked` (423), `inactive`, `access_denied` (not a student),
 `password_change_required` (sign in on SMS 2 once to set a new password), `maintenance` (503),
 `invalid_code`, `mfa_expired`, `mfa_locked`.

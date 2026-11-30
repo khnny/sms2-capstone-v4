@@ -33,6 +33,22 @@ function smsHandleAuthenticatorPost(int $userId, string $action, array $post, st
         return $out;
     }
 
+    if ($action === 'trusted_forget_all') {
+        require_once __DIR__ . '/trusted-devices.php';
+        $removed = $pdo ? smsTrustedDevicesRevokeAll($pdo, $userId) : 0;
+        smsTrustedDeviceForgetBrowserCookie();
+        $out['success'] = $removed > 0
+            ? 'All remembered devices were forgotten. Each one asks for an email code at the next sign-in.'
+            : 'No devices were remembered.';
+        logActivity('update', 'Forgot all remembered sign-in devices', 'System', $userId);
+        return $out;
+    }
+
+    if (!smsAuthenticatorFeatureEnabled() && str_starts_with($action, 'auth_')) {
+        $out['error'] = 'Sign-in uses an email code. The Authenticator app is turned off.';
+        return $out;
+    }
+
     if ($action === 'auth_turn_on') {
         // Reveal password unlock step (Roblox-style)
         $_SESSION['auth_unlock_ui'] = $userId;
@@ -177,6 +193,10 @@ function smsHandleAuthenticatorPost(int $userId, string $action, array $post, st
  */
 function smsRenderAuthenticatorCard(int $userId, string $formActionUrl, string $csrfFieldHtml, bool $asBox = false): void
 {
+    if (!smsAuthenticatorFeatureEnabled()) {
+        smsRenderTrustedDevicesCard($userId, $formActionUrl, $csrfFieldHtml, $asBox);
+        return;
+    }
     $auth = smsAuthenticatorGet($userId);
     $enabled = $auth && !empty($auth['enabled']);
     $inSetup = ((int) ($_SESSION['auth_setup_user'] ?? 0) === $userId)
@@ -332,6 +352,64 @@ function smsRenderAuthenticatorCard(int $userId, string $formActionUrl, string $
                         <?= smsIcon('power-off', ['aria-hidden' => 'true']) ?>Turn On
                     </button>
                 </form>
+            <?php endif; ?>
+    <?= $asBox ? smsSecBoxEnd() : smsSecCardEnd() ?>
+    <?php
+}
+
+/**
+ * Shown in place of the Authenticator card while that feature is off: the devices that skip the
+ * login email code, and a button to forget them all.
+ */
+function smsRenderTrustedDevicesCard(int $userId, string $formActionUrl, string $csrfFieldHtml, bool $asBox = false): void
+{
+    require_once __DIR__ . '/trusted-devices.php';
+    $pdo = smsTrustedDevicesDb();
+    $devices = $pdo ? smsTrustedDevicesForUser($pdo, $userId) : [];
+    $badge = '<span class="badge text-bg-' . ($devices ? 'primary' : 'secondary') . '">' . count($devices) . ' remembered</span>';
+    echo $asBox
+        ? smsSecBoxStart('Remembered devices', 'fa-laptop', $badge)
+        : smsSecCardStart('Remembered devices', 'fa-laptop', $badge);
+    $describe = static function (array $d): string {
+        if ((string) $d['client_id'] !== 'web') {
+            return 'Student Portal app';
+        }
+        $ua = (string) $d['user_agent'];
+        $browser = match (true) {
+            str_contains($ua, 'Edg/') => 'Edge',
+            str_contains($ua, 'Chrome/') => 'Chrome',
+            str_contains($ua, 'Firefox/') => 'Firefox',
+            str_contains($ua, 'Safari/') => 'Safari',
+            default => 'Browser',
+        };
+        $os = match (true) {
+            str_contains($ua, 'Windows') => 'Windows',
+            str_contains($ua, 'Android') => 'Android',
+            str_contains($ua, 'iPhone') || str_contains($ua, 'iPad') => 'iOS',
+            str_contains($ua, 'Mac OS') => 'macOS',
+            str_contains($ua, 'Linux') => 'Linux',
+            default => '',
+        };
+        return trim($browser . ($os !== '' ? ' on ' . $os : ''));
+    };
+    ?>
+            <p class="sms-sec-lead">Each sign-in asks for a 6-digit code sent to your email. A device you chose to remember skips the code until it expires, or until your password changes.</p>
+            <?php if ($devices): ?>
+                <ul class="list-unstyled small mb-3">
+                    <?php foreach ($devices as $d): ?>
+                        <li class="mb-2">
+                            <strong><?= e($describe($d)) ?></strong>
+                            <span class="text-muted d-block">Remembered <?= e(date('M j, Y', strtotime((string) $d['created_at']))) ?> · expires <?= e(date('M j, Y', strtotime((string) $d['expires_at']))) ?><?= !empty($d['last_used_at']) ? ' · last used ' . e(date('M j, Y', strtotime((string) $d['last_used_at']))) : '' ?></span>
+                        </li>
+                    <?php endforeach; ?>
+                </ul>
+                <form method="POST" action="<?= e($formActionUrl) ?>" class="sms-sec-form">
+                    <?= $csrfFieldHtml ?>
+                    <input type="hidden" name="action" value="trusted_forget_all">
+                    <button type="submit" class="btn btn-outline-danger btn-sm">Forget all remembered devices</button>
+                </form>
+            <?php else: ?>
+                <p class="small text-muted mb-0">No device is remembered. Tick "Remember this device" on the sign-in code page to skip the code on your own computer.</p>
             <?php endif; ?>
     <?= $asBox ? smsSecBoxEnd() : smsSecCardEnd() ?>
     <?php

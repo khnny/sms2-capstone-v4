@@ -759,8 +759,8 @@ function smsPasskeyRemoveMethod(int $userId): array
 {
     require_once __DIR__ . '/totp.php';
 
-    $auth = smsAuthenticatorGet($userId);
-    if ($auth && !empty($auth['enabled'])) {
+    // Only while the Authenticator feature is on; otherwise the email code is used.
+    if (smsAuthenticatorIsEnabled($userId)) {
         return [
             'method' => 'authenticator',
             'label' => 'Authenticator',

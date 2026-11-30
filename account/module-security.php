@@ -139,6 +139,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $authActions = [
         'auth_turn_on', 'auth_request_setup', 'auth_send_setup_otp', 'auth_confirm_enable',
         'auth_cancel_setup', 'auth_disable', 'auth_turn_off_start', 'auth_disable_show_code', 'auth_disable_cancel',
+        'trusted_forget_all',
     ];
     if (in_array($action, $authActions, true)) {
         $result = smsHandleAuthenticatorPost($userId, $action, $_POST, (string) ($_SESSION['user_email'] ?? ''));
@@ -222,7 +223,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 unset($_SESSION['pending_pw_change']);
                 $_SESSION['flash_sec_error'] = !empty($issued['error'])
                     ? (string) $issued['error']
-                    : 'Could not send a verification code. Set up Authenticator or configure email in System Settings.';
+                    : 'Could not send a verification code. Check the email (SMTP) settings in System Settings.';
             }
         }
         header('Location: ' . BASE_URL . '/account/module-security.php?module=' . urlencode($moduleKey) . '&tab=account');
@@ -405,7 +406,7 @@ $breadcrumbs  = [
     ['label' => 'Security Settings', 'url' => null],
 ];
 $pageBannerIcon = $moduleIconFallback;
-$pageBannerDescription = 'Activity logs, password options, and Authenticator / passkeys for ' . $moduleLabel . '.';
+$pageBannerDescription = 'Activity logs, password options, and ' . strtolower(smsSignInSecurityLabel()) . ' for ' . $moduleLabel . '.';
 
 require_once ROOT_PATH . '/includes/breadcrumbs.php';
 require_once ROOT_PATH . '/includes/layout-start.php';
@@ -464,7 +465,7 @@ ksort($logActions);
         </li>
         <li class="nav-item" role="presentation">
             <button type="button" class="nav-link <?= $initialPanel === 'authenticator' ? 'active' : '' ?>" data-sec-tab="authenticator" data-sec-tab-card="authenticator" role="tab" aria-controls="panel-authenticator">
-                <?= smsIcon('fingerprint', ['class' => 'me-1']) ?>Authenticator &amp; Passkey
+                <?= smsIcon('fingerprint', ['class' => 'me-1']) ?><?= e(smsSignInSecurityLabel()) ?>
             </button>
         </li>
     </ul>
@@ -686,8 +687,8 @@ ksort($logActions);
             $baseUrl . '&tab=authenticator',
             csrfField(),
             csrfToken(),
-            $moduleLabel . ' — Authenticator & Passkey',
-            'Manage Authenticator and passkeys for your ' . $moduleLabel . ' account.'
+            $moduleLabel . ' — ' . smsSignInSecurityLabel(),
+            'Manage ' . strtolower(smsSignInSecurityLabel()) . ' for your ' . $moduleLabel . ' account.'
         );
         ?>
     </div>
