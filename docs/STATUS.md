@@ -62,6 +62,7 @@ Never commit values. Secrets go in HostForge Environment Variables or the gitign
 - Mail and CAPTCHA: `SMS2_SMTP_USERNAME`, `SMS2_SMTP_PASSWORD`, `SMS2_TURNSTILE_SITE_KEY`, `SMS2_TURNSTILE_SECRET_KEY`
 - Google Drive backup: `SMS2_GDRIVE_CLIENT_ID`, `SMS2_GDRIVE_CLIENT_SECRET`, `SMS2_GDRIVE_REDIRECT_URI`, `SMS2_GDRIVE_FOLDER_NAME`, `SMS2_BACKUP_CRON_TOKEN`, `SMS2_BACKUP_KEEP_DAILY`, `SMS2_BACKUP_KEEP_WEEKLY`, `SMS2_BACKUP_NOTIFY_EMAIL`
 - Optional: `SMS2_OPENAI_API_KEY`, `SMS2_WEBAUTHN_RP_ID`, `SMS2_PDFTOTEXT_PATH` (poppler pdftotext for better PDF text in the AI analyzer; also found on PATH). AI analyzer settings (System Settings table): `crad_ai_hourly_limit` (default 20 per adviser), `crad_ai_max_chars` (default 120000).
+- Sign-in (System Settings table): `login_email_otp` (default 1: every sign-in needs an email code), `trusted_device_days` (default 30, "Remember this device"), `authenticator_enabled` (default 0: the Authenticator app is hidden), plus the existing `otp_resend_cooldown` (60 s) and `otp_resend_max` (3). Break-glass when e-mail is broken: set `SMS2_LOGIN_OTP=off` and redeploy, fix SMTP, then remove it.
 
 **Student Portal app**
 - `PORTAL_SMS2_URL`, `PORTAL_API_URL` (optional), `PORTAL_PUBLIC_URL`, `PORTAL_CLIENT_ID` (default `student-portal`), `PORTAL_CLIENT_SECRET`, `PORTAL_WEBHOOK_SECRET`, `PORTAL_TIMEZONE` (default `Asia/Manila`)

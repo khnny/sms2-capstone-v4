@@ -772,7 +772,7 @@ function smsApiConsumeSsoTicket(string $rawTicket): ?array
  *
  * @return array{ok: bool, user?: array, mfa?: array, status?: int, error?: string, message?: string}
  */
-function smsApiPasswordLogin(array $client, string $login, string $password): array
+function smsApiPasswordLogin(array $client, string $login, string $password, string $deviceToken = ''): array
 {
     require_once __DIR__ . '/module-controls.php';
     if (smsIsSystemInMaintenance()) {
@@ -783,7 +783,8 @@ function smsApiPasswordLogin(array $client, string $login, string $password): ar
         return ['ok' => false, 'status' => 400, 'error' => 'invalid_request', 'message' => 'Please enter your email or student number and password.'];
     }
 
-    $result = smsLoginAttempt($login, $password);
+    // The API sends the email code itself (per-challenge limits), so the web login must not send one too.
+    $result = smsLoginAttempt($login, $password, false);
     unset($_SESSION['pending_2fa']);
 
     if (!empty($result['needs_2fa']) || ($result['code'] ?? '') === 'needs_2fa') {
@@ -792,7 +793,32 @@ function smsApiPasswordLogin(array $client, string $login, string $password): ar
         if (!$user || !smsApiClientAllowsRole($client, (string) $user['role_key'])) {
             return smsApiPasswordLoginDenied($client, $row);
         }
-        return ['ok' => false, 'mfa' => smsApiCreateMfaChallenge($client, (int) $user['id'], $login)];
+        // A device the student chose to remember skips the email code until it expires.
+        require_once __DIR__ . '/trusted-devices.php';
+        require_once __DIR__ . '/totp.php';
+        $trustedPdo = smsTrustedDevicesDb();
+        if ($deviceToken !== '' && $trustedPdo !== null && !smsAuthenticatorIsEnabled((int) $user['id'])
+            && smsTrustedDeviceIsValid($trustedPdo, (int) $user['id'], $deviceToken, (string) $client['client_id'])) {
+            $full = db()->prepare(
+                'SELECT u.*, COALESCE(r.label, u.role_key) AS role_label
+                   FROM `sms2_users` u LEFT JOIN `sms2_roles` r ON r.role_key = u.role_key WHERE u.id = ? LIMIT 1'
+            );
+            $full->execute([(int) $user['id']]);
+            $fullRow = $full->fetch();
+            if ($fullRow) {
+                smsCompleteLoginSession($fullRow, $login);
+                return smsApiPasswordLoginFinish($client, (int) $user['id']);
+            }
+        }
+        $mfa = smsApiCreateMfaChallenge($client, (int) $user['id'], $login);
+        if (in_array('email', $mfa['methods'], true) && !in_array('authenticator', $mfa['methods'], true)) {
+            // Email is the only method: send the code right away.
+            $sent = smsApiMfaSendEmail($client, (string) $mfa['mfa_token']);
+            $mfa['email_sent'] = !empty($sent['ok']);
+            $mfa['sent_to'] = (string) ($sent['sent_to'] ?? '');
+            $mfa['email_message'] = !empty($sent['ok']) ? '' : (string) ($sent['message'] ?? '');
+        }
+        return ['ok' => false, 'mfa' => $mfa];
     }
 
     if (empty($result['ok'])) {
@@ -847,7 +873,9 @@ function smsApiCreateMfaChallenge(array $client, int $userId, string $login): ar
         'INSERT INTO `sms2_api_mfa_challenges` (token_hash, client_id, user_id, login_name, expires_at)
          VALUES (?, ?, ?, ?, NOW() + INTERVAL ' . SMS_API_MFA_TTL . ' SECOND)'
     )->execute([smsIntegrationHash($raw), (string) $client['client_id'], $userId, substr($login, 0, 190)]);
-    return ['mfa_token' => $raw, 'methods' => ['authenticator', 'email'], 'expires_in' => SMS_API_MFA_TTL];
+    require_once __DIR__ . '/totp.php';
+    $methods = smsAuthenticatorIsEnabled($userId) ? ['authenticator', 'email'] : ['email'];
+    return ['mfa_token' => $raw, 'methods' => $methods, 'expires_in' => SMS_API_MFA_TTL];
 }
 
 function smsApiFindMfaChallenge(array $client, string $rawToken): ?array
@@ -868,7 +896,7 @@ function smsApiFindMfaChallenge(array $client, string $rawToken): ?array
  * Finish a sign-in that needs a code: Authenticator (method=authenticator) or email OTP (method=email).
  * Wrong codes are counted on the challenge; after the limit the challenge is closed.
  */
-function smsApiMfaVerify(array $client, string $rawToken, string $method, string $code): array
+function smsApiMfaVerify(array $client, string $rawToken, string $method, string $code, bool $remember = false): array
 {
     require_once __DIR__ . '/totp.php';
     $challenge = smsApiFindMfaChallenge($client, $rawToken);
@@ -912,7 +940,17 @@ function smsApiMfaVerify(array $client, string $rawToken, string $method, string
         return smsApiPasswordLoginDenied($client, null);
     }
     smsCompleteLoginSession($row, (string) $challenge['login_name']);
-    return smsApiPasswordLoginFinish($client, $userId);
+    $finish = smsApiPasswordLoginFinish($client, $userId);
+    if (!empty($finish['ok']) && $remember) {
+        // Returned once; the app keeps it (for example in a cookie) and sends it as device_token next time.
+        require_once __DIR__ . '/trusted-devices.php';
+        $trustedPdo = smsTrustedDevicesDb();
+        if ($trustedPdo !== null) {
+            $device = smsTrustedDeviceCreate($trustedPdo, $userId, (string) $client['client_id']);
+            $finish['device'] = ['device_token' => $device['token'], 'device_expires_in' => $device['expires_in']];
+        }
+    }
+    return $finish;
 }
 
 /** Email a login code for a waiting challenge (limited per challenge). */
@@ -935,18 +973,20 @@ function smsApiMfaSendEmail(array $client, string $rawToken): array
     smsIntegrationDb()->prepare('UPDATE `sms2_api_mfa_challenges` SET email_sends = email_sends + 1, last_email_at = NOW() WHERE id = ?')
         ->execute([(int) $challenge['id']]);
     $issued = smsIssueOtpToEmail((int) $challenge['user_id'], 'login_2fa', 'System', SMS2_OTP_TTL_MINUTES, 'login verification');
+    if (empty($issued['ok']) && str_starts_with((string) ($issued['error'] ?? ''), 'Please wait')) {
+        // A code went out a moment ago (for example on the previous sign-in); it still works.
+        return ['ok' => false, 'status' => 429, 'error' => 'too_many_requests', 'message' => 'A code was emailed a moment ago. Use that code, or ' . lcfirst((string) $issued['error'])];
+    }
     if (empty($issued['ok']) || empty($issued['emailed'])) {
         error_log('Portal login email OTP failed: ' . (string) ($issued['error'] ?? ''));
-        return ['ok' => false, 'status' => 502, 'error' => 'email_failed', 'message' => 'We could not email a code right now. Use your Authenticator app or try again later.'];
+        return ['ok' => false, 'status' => 502, 'error' => 'email_failed', 'message' => 'We could not email a code right now. Please try again in a minute.'];
     }
     return ['ok' => true, 'sent_to' => smsApiMaskEmail((string) $issued['to'])];
 }
 
+/** Kept for older callers; the shared helper is smsMaskEmail() in security-workflow.php. */
 function smsApiMaskEmail(string $email): string
 {
-    if (!str_contains($email, '@')) {
-        return '';
-    }
-    [$local, $domain] = explode('@', $email, 2);
-    return substr($local, 0, 2) . str_repeat('*', max(1, strlen($local) - 2)) . '@' . $domain;
+    require_once __DIR__ . '/security-workflow.php';
+    return smsMaskEmail($email);
 }

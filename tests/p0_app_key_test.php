@@ -15,6 +15,10 @@ $check = function (string $label, bool $cond) use (&$ok) {
 };
 
 smsTestCreateUser($user, 'superadmin', 'P0Start!2026');
+// The Authenticator app is off by default (email codes are used); turn it on here to test that stored
+// secrets still decrypt after a password change.
+$authenticatorWasOn = smsSetting('authenticator_enabled', '0');
+smsSetSetting('authenticator_enabled', '1');
 try {
     $uid = smsTestUserId($user);
     smsAuthenticatorDisable($uid);   // known starting state; re-encrypts any stored secret with the current app key
@@ -36,6 +40,7 @@ try {
     $check('app key file unchanged', $keyBefore === @file_get_contents(smsCryptoKeyPath()));
     $check('valid code still verifies at login', smsAuthenticatorVerifyLogin($uid, smsTotpCode($secret)));
 } finally {
+    smsSetSetting('authenticator_enabled', $authenticatorWasOn);
     smsTestDeleteUser($user);
 }
 
