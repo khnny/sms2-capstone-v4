@@ -77,7 +77,7 @@ $announcementAudiences = [
     'finance' => 'Finance', 'hr' => 'HR', 'it_office' => 'IT Office', 'osa' => 'OSA', 'qa' => 'QA Office',
 ];
 
-$pageTitle = 'Announcement Bulletin';
+$pageTitle = 'Announcements';
 $activeModule = '';
 $activePage = 'communication-announcements';
 $breadcrumbs = [['label' => 'Communication', 'url' => null], ['label' => 'Announcements', 'url' => null]];
