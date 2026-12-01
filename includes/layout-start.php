@@ -93,3 +93,4 @@ require_once ROOT_PATH . '/includes/header.php';
     <div class="sms-content">
         <main class="sms-main">
             <?php require_once ROOT_PATH . '/includes/deadline-reminders.php'; smsRenderDeadlineReminderBanner(); ?>
+            <?php require_once ROOT_PATH . '/includes/home-summary.php'; smsRenderHomeSummaryIfHome(); ?>

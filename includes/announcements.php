@@ -103,7 +103,8 @@ function smsAnnouncementFetch(bool $publishedOnly = false, int $limit = 50, ?str
                    DATE_FORMAT(updated_at, "%b %e, %Y %h:%i %p") AS updated_label,
                    DATE_FORMAT(published_at, "%b %e, %Y %h:%i %p") AS published_label,
                    DATE_FORMAT(IFNULL(published_at, updated_at), "%Y-%m-%d") AS date_iso,
-                   UNIX_TIMESTAMP(IFNULL(published_at, updated_at)) AS stamp
+                   UNIX_TIMESTAMP(IFNULL(published_at, updated_at)) AS stamp,
+                   UNIX_TIMESTAMP(updated_at) AS updated_stamp
               FROM `sms2_admin_announcements`';
     if ($publishedOnly) {
         $sql .= " WHERE status = 'published' AND (scheduled_for IS NULL OR scheduled_for <= CURDATE())
@@ -142,12 +143,77 @@ function smsAnnouncementPublicRows(array $rows): array
             'scheduled_for' => (string) ($row['scheduled_for'] ?? ''),
             'expires_at' => (string) ($row['expires_at'] ?? ''),
             'image_url' => smsAnnouncementImageUrl($id, $imageName),
+            'has_image' => basename(trim($imageName)) !== '',
+            'image_version' => (int) ($row['updated_stamp'] ?? $row['stamp'] ?? 0),
             'posted_by' => (string) ($row['created_by_name'] ?? 'Admin'),
             'posted_at' => (string) ($row['published_label'] ?: ($row['updated_label'] ?? '')),
         ];
     }
 
     return $out;
+}
+
+/**
+ * True when a role may see this announcement: published, already scheduled, not expired, and addressed
+ * to "all" or to the role. Admin roles see every announcement (they manage them).
+ * The dashboard card, the image endpoint and the API all use this one rule.
+ */
+function smsAnnouncementVisibleTo(array $row, string $roleKey, bool $isAdmin = false): bool
+{
+    if ($isAdmin) {
+        return true;
+    }
+    if ((string) ($row['status'] ?? '') !== 'published') {
+        return false;
+    }
+    $today = date('Y-m-d');
+    $scheduled = trim((string) ($row['scheduled_for'] ?? ''));
+    $expires = trim((string) ($row['expires_at'] ?? ''));
+    if ($scheduled !== '' && substr($scheduled, 0, 10) > $today) {
+        return false;
+    }
+    if ($expires !== '' && substr($expires, 0, 10) < $today) {
+        return false;
+    }
+    $audience = strtolower(trim((string) ($row['audience'] ?? 'all')));
+
+    return $audience === 'all' || $audience === strtolower(trim($roleKey));
+}
+
+/**
+ * The image file of an announcement the role may see, or null.
+ * @return array{path: string, etag: string}|null
+ */
+function smsAnnouncementVisibleImage(int $id, string $roleKey, bool $isAdmin = false): ?array
+{
+    if ($id < 1) {
+        return null;
+    }
+    smsEnsureAnnouncementTables();
+    $pdo = db();
+    if (!$pdo) {
+        return null;
+    }
+    try {
+        $stmt = $pdo->prepare(
+            'SELECT image_path, status, audience, scheduled_for, expires_at, UNIX_TIMESTAMP(updated_at) AS stamp
+               FROM `sms2_admin_announcements` WHERE id = ? LIMIT 1'
+        );
+        $stmt->execute([$id]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
+    } catch (Throwable $e) {
+        error_log('smsAnnouncementVisibleImage: ' . $e->getMessage());
+        return null;
+    }
+    if (!$row || empty($row['image_path']) || !smsAnnouncementVisibleTo($row, $roleKey, $isAdmin)) {
+        return null;
+    }
+    $path = smsAnnouncementImagePath((string) $row['image_path']);
+    if ($path === null) {
+        return null;
+    }
+
+    return ['path' => $path, 'etag' => '"ann-' . $id . '-' . (int) $row['stamp'] . '"'];
 }
 
 function smsAnnouncementImageUrl(int $id, ?string $storedName): string
