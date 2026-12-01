@@ -425,17 +425,7 @@ try {
         if ($image === null) {
             apiError(404, 'not_found', 'No image for this announcement.');
         }
-        header('ETag: ' . $image['etag']);
-        header('Cache-Control: private, max-age=300');
-        header('X-Content-Type-Options: nosniff');
-        if (trim(apiHeader('If-None-Match')) === $image['etag']) {
-            http_response_code(304);
-            exit;
-        }
-        header('Content-Type: image/png');
-        header('Content-Length: ' . (string) filesize($image['path']));
-        readfile($image['path']);
-        exit;
+        smsAnnouncementSendImage($image, apiHeader('If-None-Match'));
     }
 
     $known = ['health', 'auth/token', 'auth/mfa/email', 'auth/revoke', 'auth/ticket', 'me', 'me/research', 'me/research/statement', 'me/research/chapters', 'me/research/manuscript', 'me/research/members', 'me/research/timeline',

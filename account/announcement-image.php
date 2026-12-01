@@ -29,15 +29,4 @@ if ($image === null) {
     exit('Image not found.');
 }
 
-header('ETag: ' . $image['etag']);
-header('Cache-Control: private, max-age=300');
-header('X-Content-Type-Options: nosniff');
-if (trim((string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $image['etag']) {
-    http_response_code(304);
-    exit;
-}
-header('Content-Type: image/png');
-header('Content-Length: ' . (string) filesize($image['path']));
-header('Content-Disposition: inline; filename="announcement.png"');
-readfile($image['path']);
-exit;
+smsAnnouncementSendImage($image, (string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? ''));

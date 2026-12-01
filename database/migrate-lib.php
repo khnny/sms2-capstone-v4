@@ -326,6 +326,7 @@ function sms2MigrateEnsureDurableUploadColumns(PDO $pdo, ?callable $sink = null)
     $tables = [
         'crad_research_clearance_payments',
         'crad_research_services_clearances',
+        'sms2_admin_announcements',
     ];
     $columns = [
         'uploaded_blob' => 'MEDIUMBLOB NULL',

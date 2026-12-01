@@ -52,6 +52,11 @@ function smsEnsureAnnouncementTables(): void
             'category' => "ALTER TABLE `sms2_admin_announcements` ADD category VARCHAR(40) NOT NULL DEFAULT 'General' AFTER audience",
             'scheduled_for' => 'ALTER TABLE `sms2_admin_announcements` ADD scheduled_for DATE NULL AFTER published_at',
             'expires_at' => 'ALTER TABLE `sms2_admin_announcements` ADD expires_at DATE NULL AFTER scheduled_for',
+            // The banner is kept in the database so it survives a redeploy (the container disk does not),
+            // like the clearance uploads (uploaded_blob / uploaded_mime / uploaded_size).
+            'uploaded_blob' => 'ALTER TABLE `sms2_admin_announcements` ADD uploaded_blob MEDIUMBLOB NULL',
+            'uploaded_mime' => "ALTER TABLE `sms2_admin_announcements` ADD uploaded_mime VARCHAR(100) NOT NULL DEFAULT ''",
+            'uploaded_size' => 'ALTER TABLE `sms2_admin_announcements` ADD uploaded_size INT UNSIGNED NOT NULL DEFAULT 0',
         ] as $column => $alterSql) {
             try {
                 $col = $pdo->query("SHOW COLUMNS FROM `sms2_admin_announcements` LIKE " . $pdo->quote($column))->fetch();
@@ -181,8 +186,9 @@ function smsAnnouncementVisibleTo(array $row, string $roleKey, bool $isAdmin = f
 }
 
 /**
- * The image file of an announcement the role may see, or null.
- * @return array{path: string, etag: string}|null
+ * The banner of an announcement the role may see, or null. The bytes come from the database; an older
+ * row that only has a file on disk is copied into the database the first time it is served.
+ * @return array{bytes: string, etag: string}|null
  */
 function smsAnnouncementVisibleImage(int $id, string $roleKey, bool $isAdmin = false): ?array
 {
@@ -196,7 +202,7 @@ function smsAnnouncementVisibleImage(int $id, string $roleKey, bool $isAdmin = f
     }
     try {
         $stmt = $pdo->prepare(
-            'SELECT image_path, status, audience, scheduled_for, expires_at, UNIX_TIMESTAMP(updated_at) AS stamp
+            'SELECT image_path, status, audience, scheduled_for, expires_at, UNIX_TIMESTAMP(updated_at) AS stamp, uploaded_blob
                FROM `sms2_admin_announcements` WHERE id = ? LIMIT 1'
         );
         $stmt->execute([$id]);
@@ -208,12 +214,38 @@ function smsAnnouncementVisibleImage(int $id, string $roleKey, bool $isAdmin = f
     if (!$row || empty($row['image_path']) || !smsAnnouncementVisibleTo($row, $roleKey, $isAdmin)) {
         return null;
     }
-    $path = smsAnnouncementImagePath((string) $row['image_path']);
-    if ($path === null) {
-        return null;
+    $bytes = is_resource($row['uploaded_blob']) ? (string) stream_get_contents($row['uploaded_blob']) : (string) ($row['uploaded_blob'] ?? '');
+    if ($bytes === '') {
+        $path = smsAnnouncementImagePath((string) $row['image_path']);
+        $bytes = $path !== null ? (string) file_get_contents($path) : '';
+        if ($bytes === '') {
+            return null; // the file was lost (for example by a redeploy before banners were kept in the database)
+        }
+        try {
+            smsAnnouncementStoreImageBlob($pdo, $id, $bytes);
+        } catch (Throwable $e) {
+            error_log('Announcement banner backfill failed: ' . $e->getMessage());
+        }
     }
 
-    return ['path' => $path, 'etag' => '"ann-' . $id . '-' . (int) $row['stamp'] . '"'];
+    return ['bytes' => $bytes, 'etag' => '"ann-' . $id . '-' . (int) $row['stamp'] . '-' . strlen($bytes) . '"'];
+}
+
+/** Sends the banner with caching headers (304 when the browser already has it). Ends the request. */
+function smsAnnouncementSendImage(array $image, string $ifNoneMatch): never
+{
+    header('ETag: ' . $image['etag']);
+    header('Cache-Control: private, max-age=300');
+    header('X-Content-Type-Options: nosniff');
+    if (trim($ifNoneMatch) === $image['etag']) {
+        http_response_code(304);
+        exit;
+    }
+    header('Content-Type: image/png');
+    header('Content-Length: ' . (string) strlen($image['bytes']));
+    header('Content-Disposition: inline; filename="announcement.png"');
+    echo $image['bytes'];
+    exit;
 }
 
 function smsAnnouncementImageUrl(int $id, ?string $storedName): string
@@ -280,6 +312,60 @@ function smsAnnouncementStorePng(?array $file): array
     }
 
     return ['ok' => true, 'error' => '', 'stored_name' => $stored];
+}
+
+/**
+ * What happened after a save, in words the author can act on: whether people can see it now, from when,
+ * or that it is still a draft.
+ */
+function smsAnnouncementSavedMessage(array $input, bool $updated): string
+{
+    $status = strtolower(trim((string) ($input['status'] ?? 'draft')));
+    $verb = $updated ? 'updated' : 'saved';
+    if ($status !== 'published') {
+        $label = ['draft' => 'a draft', 'unpublished' => 'unpublished', 'archived' => 'archived'][$status] ?? $status;
+        return 'Announcement ' . $verb . ' as ' . $label . '. It is not visible to users yet: set Publication status to Published to post it.';
+    }
+    $scheduled = trim((string) ($input['scheduled_for'] ?? ''));
+    if ($scheduled !== '' && $scheduled > date('Y-m-d')) {
+        return 'Announcement ' . $verb . '. It will appear on dashboards on ' . date('M j, Y', strtotime($scheduled) ?: time()) . '.';
+    }
+    $expires = trim((string) ($input['expires_at'] ?? ''));
+    if ($expires !== '' && $expires < date('Y-m-d')) {
+        return 'Announcement ' . $verb . ', but its expiry date has passed, so it is not shown. Change the expiry date to post it.';
+    }
+    $audience = strtolower(trim((string) ($input['audience'] ?? 'all')));
+
+    return 'Announcement published. It is now on the dashboard of ' . ($audience === 'all' ? 'all users' : str_replace('_', ' ', $audience) . ' accounts') . '.';
+}
+
+/** Saves the banner bytes on the announcement row (durable across redeploys). */
+function smsAnnouncementStoreImageBlob(PDO $pdo, int $id, string $bytes): bool
+{
+    // A query larger than the server's max_allowed_packet drops the connection ("server has gone away"),
+    // so check first. HostForge MariaDB allows 16 MB; a default XAMPP allows 1 MB, and then the banner
+    // simply stays on disk as before.
+    static $packet = null;
+    if ($packet === null) {
+        try {
+            $packet = (int) $pdo->query('SELECT @@max_allowed_packet')->fetchColumn();
+        } catch (Throwable $e) {
+            $packet = 0;
+        }
+    }
+    if ($packet <= 0 || strlen($bytes) + 4096 > $packet) {
+        error_log('Announcement banner kept on disk: ' . strlen($bytes) . ' bytes is over max_allowed_packet (' . $packet . '). Raise max_allowed_packet to keep banners in the database.');
+        return false;
+    }
+    $stmt = $pdo->prepare(
+        "UPDATE `sms2_admin_announcements` SET uploaded_blob = ?, uploaded_mime = 'image/png', uploaded_size = ?, updated_at = updated_at WHERE id = ?"
+    );
+    $stmt->bindValue(1, $bytes, PDO::PARAM_LOB);
+    $stmt->bindValue(2, strlen($bytes), PDO::PARAM_INT);
+    $stmt->bindValue(3, $id, PDO::PARAM_INT);
+    $stmt->execute();
+
+    return true;
 }
 
 function smsAnnouncementDeleteFile(?string $storedName): void
@@ -365,6 +451,17 @@ function smsAnnouncementSave(array $input, ?int $id = null, ?array $imageFile = 
         return ['ok' => false, 'error' => (string) ($image['error'] ?: 'PNG upload failed.')];
     }
 
+    // Keep the new banner in the database (it survives a redeploy); the disk copy is removed after saving.
+    $newImageBytes = null;
+    if (!empty($image['stored_name'])) {
+        $newImagePath = smsAnnouncementImagePath((string) $image['stored_name']);
+        $newImageBytes = $newImagePath !== null ? file_get_contents($newImagePath) : false;
+        if (!is_string($newImageBytes) || $newImageBytes === '') {
+            smsAnnouncementDeleteFile($image['stored_name']);
+            return ['ok' => false, 'error' => 'The image could not be read. Please upload it again.'];
+        }
+    }
+
     try {
         $imagePath = $image['stored_name'] ?? $existingImage;
         if ($id === null) {
@@ -385,6 +482,18 @@ function smsAnnouncementSave(array $input, ?int $id = null, ?array $imageFile = 
                   WHERE id = ?'
             );
             $stmt->execute([$title, $body, $imagePath, $status, $audience, $category, $scheduledFor, $expiresAt, $status, $id]);
+        }
+        if ($newImageBytes !== null) {
+            // The disk copy is only removed once the database holds the banner; otherwise it is served from disk.
+            $storedInDb = false;
+            try {
+                $storedInDb = smsAnnouncementStoreImageBlob($pdo, (int) $id, $newImageBytes);
+            } catch (Throwable $e) {
+                error_log('Announcement banner could not be stored in the database: ' . $e->getMessage());
+            }
+            if ($storedInDb) {
+                smsAnnouncementDeleteFile($image['stored_name']);
+            }
         }
         if (function_exists('logActivity')) {
             logActivity($isCreate ? 'create' : 'update', 'Saved announcement: ' . $title, 'communication');
