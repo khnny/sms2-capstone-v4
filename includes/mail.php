@@ -359,7 +359,13 @@ function smsSendOtpEmail(array $user, string $code, string $purposeLabel = 'pass
     }
 
     $ttlMinutes = max(1, $ttlMinutes);
-    $subject = APP_SHORT_NAME . ' verification code';
+    // A different subject for every code, with the code and the account in it: Gmail no longer folds all
+    // codes (of every account sharing one inbox) into one thread, so the newest code is the one on top.
+    $account = trim((string) ($user['username'] ?? ''));
+    $subject = $code . ' is your ' . APP_SHORT_NAME . ' ' . $purposeLabel . ' code' . ($account !== '' ? ' (' . $account . ')' : '');
+    $sentAt = date('g:i A');
+    $expiresAt = date('g:i A', time() + $ttlMinutes * 60);
+    $safeAccount = htmlspecialchars($account, ENT_QUOTES, 'UTF-8');
     $safeName = htmlspecialchars($name, ENT_QUOTES, 'UTF-8');
     $safeCode = htmlspecialchars($code, ENT_QUOTES, 'UTF-8');
     $safePurpose = htmlspecialchars($purposeLabel, ENT_QUOTES, 'UTF-8');
@@ -377,8 +383,10 @@ function smsSendOtpEmail(array $user, string $code, string $purposeLabel = 'pass
         . '</div></div>'
         . '<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 16px;background:#fff7ed;border:1px solid #fdba74;border-radius:12px;">'
         . '<tr><td style="padding:12px 14px;color:#9a3412;font-size:13px;font-weight:700;text-align:center;">'
-        . 'Expires in ' . (int) $ttlMinutes . ' minute' . ((int) $ttlMinutes === 1 ? '' : 's') . ' · Do not share this code'
+        . 'Expires in ' . (int) $ttlMinutes . ' minute' . ((int) $ttlMinutes === 1 ? '' : 's') . ' (at ' . $expiresAt . ') · Do not share this code'
         . '</td></tr></table>'
+        . ($safeAccount !== '' ? '<p style="margin:0 0 8px;color:#334155;font-size:13px;">Account: <strong>' . $safeAccount . '</strong> · Sent ' . $sentAt . '</p>' : '')
+        . '<p style="margin:0 0 8px;color:#334155;font-size:13px;">Only the newest code works: asking for a new code cancels the earlier ones.</p>'
         . '<p style="margin:0;color:#64748b;font-size:13px;">If you did not request this, you can ignore this email. Someone may have typed your address by mistake.</p>';
 
     $html = smsMailWrapHtml('Verification code', $inner);
@@ -386,7 +394,9 @@ function smsSendOtpEmail(array $user, string $code, string $purposeLabel = 'pass
     $text = "Hi {$name},\n\n"
         . "Your one-time verification code for {$purposeLabel} on " . APP_NAME . " is:\n\n"
         . "{$code}\n\n"
-        . "This code expires in {$ttlMinutes} minutes. Do not share it with anyone.\n\n"
+        . "This code expires in {$ttlMinutes} minutes (at {$expiresAt}). Do not share it with anyone.\n"
+        . ($account !== '' ? "Account: {$account} · Sent {$sentAt}\n" : '')
+        . "Only the newest code works: asking for a new code cancels the earlier ones.\n\n"
         . "If you did not request this, ignore this email.\n\n"
         . INSTITUTION . " · " . APP_NAME . "\n";
 
