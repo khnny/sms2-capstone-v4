@@ -1,4 +1,7 @@
 <?php
+if (!empty($GLOBALS['sms_home_summary_rendered'])) {
+    return; // The home summary on top of this page already shows the announcements.
+}
 require_once ROOT_PATH . '/includes/announcements.php';
 
 $dashboardAnnouncementRole = function_exists('getCurrentUserRoleKey')

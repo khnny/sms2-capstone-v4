@@ -27,7 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $id = (int) ($_POST['id'] ?? 0);
             $result = smsAnnouncementSave($_POST, $id > 0 ? $id : null, isset($_FILES['image']) ? $_FILES['image'] : null);
             if (!empty($result['ok'])) {
-                $_SESSION['flash_communication_success'] = $id > 0 ? 'Announcement updated.' : 'Announcement saved.';
+                $_SESSION['flash_communication_success'] = smsAnnouncementSavedMessage($_POST, $id > 0);
                 header('Location: ' . BASE_URL . '/communication/announcements.php');
                 exit;
             }
@@ -77,7 +77,7 @@ $announcementAudiences = [
     'finance' => 'Finance', 'hr' => 'HR', 'it_office' => 'IT Office', 'osa' => 'OSA', 'qa' => 'QA Office',
 ];
 
-$pageTitle = 'Announcement Bulletin';
+$pageTitle = 'Announcements';
 $activeModule = '';
 $activePage = 'communication-announcements';
 $breadcrumbs = [['label' => 'Communication', 'url' => null], ['label' => 'Announcements', 'url' => null]];
@@ -90,7 +90,7 @@ require_once ROOT_PATH . '/includes/breadcrumbs.php';
     <header class="communication-page-header">
         <div>
             <span class="communication-kicker">Research communication</span>
-            <h1>Announcement bulletin</h1>
+            <h1>Announcements</h1>
             <p>Research notices, defense updates, and important deadlines for your role.</p>
         </div>
         <?php if ($canManageAnnouncements): ?>
@@ -125,7 +125,7 @@ require_once ROOT_PATH . '/includes/breadcrumbs.php';
                 <label>Title<input class="form-control" type="text" name="title" maxlength="180" required value="<?= e((string) ($editingAnnouncement['title'] ?? '')) ?>" placeholder="e.g. Research proposal submissions"></label>
                 <label>Category<select class="form-select" name="category" required><?php foreach ($announcementCategories as $category): ?><option value="<?= e($category) ?>" <?= ($editingAnnouncement['category'] ?? 'General') === $category ? 'selected' : '' ?>><?= e($category) ?></option><?php endforeach; ?></select></label>
                 <label>Target audience<select class="form-select" name="audience" required><?php foreach ($announcementAudiences as $audienceKey => $audienceLabel): ?><option value="<?= e($audienceKey) ?>" <?= ($editingAnnouncement['audience'] ?? 'all') === $audienceKey ? 'selected' : '' ?>><?= e($audienceLabel) ?></option><?php endforeach; ?></select></label>
-                <label>Publication status<select class="form-select" name="status" required><?php foreach (['draft' => 'Draft', 'published' => 'Published', 'unpublished' => 'Unpublished', 'archived' => 'Archived'] as $statusKey => $statusLabel): ?><option value="<?= e($statusKey) ?>" <?= ($editingAnnouncement['status'] ?? 'draft') === $statusKey ? 'selected' : '' ?>><?= e($statusLabel) ?></option><?php endforeach; ?></select></label>
+                <label>Publication status<select class="form-select" name="status" required><?php foreach (['draft' => 'Draft', 'published' => 'Published', 'unpublished' => 'Unpublished', 'archived' => 'Archived'] as $statusKey => $statusLabel): ?><option value="<?= e($statusKey) ?>" <?= ($editingAnnouncement['status'] ?? 'published') === $statusKey ? 'selected' : '' ?>><?= e($statusLabel) ?></option><?php endforeach; ?></select></label>
                 <label>Publish on<input class="form-control" type="date" name="scheduled_for" value="<?= e((string) ($editingAnnouncement['scheduled_for'] ?? '')) ?>"></label>
                 <label>Expiry date<input class="form-control" type="date" name="expires_at" value="<?= e((string) ($editingAnnouncement['expires_at'] ?? '')) ?>"></label>
                 <label class="communication-form-body">Announcement content<textarea class="form-control" name="body" rows="4" maxlength="4000" required><?= e((string) ($editingAnnouncement['body'] ?? '')) ?></textarea></label>

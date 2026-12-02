@@ -27,6 +27,10 @@ $showMainDashboard = smsShowsMainDashboard($roleKey);
 $currentScriptPath = str_replace('\\', '/', (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
 $isCommunicationCalendar = str_ends_with($currentScriptPath, '/communication/calendar.php');
 $isCommunicationAnnouncements = str_ends_with($currentScriptPath, '/communication/announcements.php');
+// Everyone reads announcements on the dashboard card ("View all" opens the full list); only the people who
+// write them keep a sidebar link to the page where they are made.
+require_once ROOT_PATH . '/includes/announcements.php';
+$showAnnouncementsNavLink = smsAnnouncementCanManage();
 $visibleModules = getVisibleModules($MODULES);
 $securitySettingsModule = '';
 $securitySettingsHrefOverride = '';
@@ -333,15 +337,6 @@ $cradResearchWorkspaceSlugs = [
                         <span>Research Calendar</span>
                     </a>
                 </li>
-                <li class="nav-item sidebar-home-item">
-                    <a class="nav-link sidebar-home-link <?= $isCommunicationAnnouncements ? 'active' : '' ?>"
-                       href="<?= e(BASE_URL . '/communication/announcements.php') ?>"
-                       data-title="Announcement Bulletin"
-                       title="Announcement Bulletin">
-                        <?= smsIcon('bullhorn', ['aria-hidden' => 'true']) ?>
-                        <span>Announcement Bulletin</span>
-                    </a>
-                </li>
                 <?php foreach ($studentNavGroups as $groupLabel => $groupItems): ?>
                     <?php
                     $groupCollapseId = 'navGrp_' . preg_replace('/[^a-z0-9_]/', '_', strtolower((string) $groupLabel));
@@ -580,15 +575,17 @@ $cradResearchWorkspaceSlugs = [
                         <span>Research Calendar</span>
                     </a>
                 </li>
+                <?php if ($showAnnouncementsNavLink): ?>
                 <li class="nav-item sidebar-home-item">
                     <a class="nav-link sidebar-home-link <?= $isCommunicationAnnouncements ? 'active' : '' ?>"
                        href="<?= e(BASE_URL . '/communication/announcements.php') ?>"
-                       data-title="Announcement Bulletin"
-                       title="Announcement Bulletin">
+                       data-title="Announcements"
+                       title="Announcements">
                         <?= smsIcon('bullhorn', ['aria-hidden' => 'true']) ?>
-                        <span>Announcement Bulletin</span>
+                        <span>Announcements</span>
                     </a>
                 </li>
+                <?php endif; ?>
 
                 <?php if ($roleKey === 'department_chair'): ?>
                     <?php
