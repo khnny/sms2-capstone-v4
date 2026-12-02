@@ -112,7 +112,8 @@ Each endpoint also needs a **scope** on the app's key (section 6). Without it th
 | `GET me/defenses` | Defense type, status, start and end, venue, panel |
 | `GET me/clearance` | `clearances` (signatures and verifications, needs `clearance.read`) and `payments` (needs `payment.read`). A key with only one of the two gets only that list. |
 | `GET me/notifications` | SMS 2 notifications for the user |
-| `GET announcements` | Published announcements for the user's role |
+| `GET announcements` | Published announcements for the user's role (`all` or the role; scheduled and not expired): `id`, `title`, `body`, `category`, `posted_by`, `posted_at`, `expires_at`, `has_image`, `image_version` |
+| `GET announcements/{id}/image` | The announcement banner (PNG) when the user may see that announcement; `ETag` and `304` on `If-None-Match`; `404` otherwise. Cache it on the app server with `image_version` in the key, and serve it from the app (do not link the browser to SMS 2). |
 | `GET health` | `{"ok":true}` |
 
 ### Student actions (Bearer access token, students only)
@@ -228,7 +229,7 @@ So a **Registrar key cannot read payments** (`me/research/payment` and the `paym
 | `payment.write` | `POST me/research/payment` |
 | `statement.read` | `GET me/research/statement` (the whole process, payments included) |
 | `notifications.read` | `GET me/notifications` |
-| `announcements.read` | `GET announcements` |
+| `announcements.read` | `GET announcements`, `GET announcements/{id}/image` |
 | `sso` | `POST auth/ticket` |
 
 Scopes are checked against the client row on every request, so changing a key's scopes takes effect at once, even for tokens already issued. Clients registered before scopes existed get `*` and keep working exactly as before. The token response and the access token carry `"scope": "…"` for information.

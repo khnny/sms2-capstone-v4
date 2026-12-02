@@ -1,6 +1,8 @@
 <?php
 /**
- * SMS 2 – Serve announcement PNG to authenticated students/admins.
+ * SMS 2 – Serve an announcement PNG to a signed-in user who may see that announcement.
+ * Same rule as the dashboard card and the API (smsAnnouncementVisibleTo): published, scheduled, not
+ * expired, and for "all" or the user's role. Admins see every image.
  */
 declare(strict_types=1);
 
@@ -18,55 +20,13 @@ if ($id < 1) {
 }
 
 $role = getCurrentUserRoleKey();
-$isAdmin = smsIsGrantedAdminRole($role);
-$isStudent = $role === 'student';
-if (!$isAdmin && !$isStudent) {
-    http_response_code(403);
-    exit('Forbidden');
+if (function_exists('smsNormalizeRoleKey')) {
+    $role = smsNormalizeRoleKey($role);
 }
-
-smsEnsureAnnouncementTables();
-$pdo = db();
-if (!$pdo) {
-    http_response_code(500);
-    exit('Database error.');
-}
-
-try {
-    $stmt = $pdo->prepare(
-        'SELECT image_path, status, audience
-           FROM `sms2_admin_announcements`
-          WHERE id = ?
-          LIMIT 1'
-    );
-    $stmt->execute([$id]);
-    $row = $stmt->fetch(PDO::FETCH_ASSOC) ?: null;
-} catch (Throwable $e) {
-    error_log('announcement-image: ' . $e->getMessage());
-    http_response_code(500);
-    exit('Database error.');
-}
-
-if (!$row || empty($row['image_path'])) {
+$image = smsAnnouncementVisibleImage($id, $role, smsIsGrantedAdminRole($role));
+if ($image === null) {
     http_response_code(404);
     exit('Image not found.');
 }
 
-if ($isStudent && (($row['status'] ?? '') !== 'published' || ($row['audience'] ?? '') !== 'student')) {
-    http_response_code(404);
-    exit('Image not found.');
-}
-
-$realPath = smsAnnouncementImagePath((string) $row['image_path']);
-if ($realPath === null) {
-    http_response_code(404);
-    exit('Image not found.');
-}
-
-header('Content-Type: image/png');
-header('Content-Length: ' . (string) filesize($realPath));
-header('Content-Disposition: inline; filename="announcement.png"');
-header('Cache-Control: private, max-age=60');
-header('X-Content-Type-Options: nosniff');
-readfile($realPath);
-exit;
+smsAnnouncementSendImage($image, (string) ($_SERVER['HTTP_IF_NONE_MATCH'] ?? ''));

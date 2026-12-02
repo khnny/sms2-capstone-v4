@@ -494,11 +494,13 @@ function smsCodeFailureMessage(array $gate, string $kind = 'code'): string
     }
     $left = (int) ($gate['remaining'] ?? 0);
     $label = $kind === 'authenticator' ? 'Authenticator code' : ($kind === 'email' ? 'email code' : 'code');
+    // Only the newest emailed code works, so point people at it.
+    $hint = $kind === 'email' ? ' Use the code from the newest email; earlier codes stop working when a new one is sent.' : '';
     if ($left > 0) {
         return 'Invalid or expired ' . $label . '. ' . $left . ' attempt'
-            . ($left === 1 ? '' : 's') . ' left before a temporary lock.';
+            . ($left === 1 ? '' : 's') . ' left before a temporary lock.' . $hint;
     }
-    return 'Invalid or expired ' . $label . '. Please try again.';
+    return 'Invalid or expired ' . $label . '. Please try again.' . $hint;
 }
 
 /**
@@ -549,7 +551,7 @@ function smsIssueOtpToEmail(
         'email' => '',
     ];
     if ($pdo) {
-        $stmt = $pdo->prepare('SELECT id, full_name, email FROM `sms2_users` WHERE id = ? LIMIT 1');
+        $stmt = $pdo->prepare('SELECT id, username, full_name, email FROM `sms2_users` WHERE id = ? LIMIT 1');
         $stmt->execute([$userId]);
         $row = $stmt->fetch();
         if ($row) {

@@ -472,6 +472,9 @@ function smsApiAnnouncements(array $user): array
         'posted_by' => $r['posted_by'],
         'posted_at' => $r['posted_at'],
         'expires_at' => $r['expires_at'] !== '' ? $r['expires_at'] : null,
+        // The banner is fetched with GET announcements/{id}/image; image_version changes when it is replaced.
+        'has_image' => !empty($r['has_image']),
+        'image_version' => (int) ($r['image_version'] ?? 0),
     ], $rows);
 }
 

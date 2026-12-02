@@ -417,6 +417,17 @@ try {
             apiData(smsWebhookRun());
     }
 
+    // Announcement banner (PNG) for an app that shows announcements, only when the user may see it.
+    if ($method === 'GET' && preg_match('#^announcements/(\d+)/image$#', $route, $annMatch) === 1) {
+        $auth = apiRequireUser(null, 'announcements.read');
+        require_once ROOT_PATH . '/includes/announcements.php';
+        $image = smsAnnouncementVisibleImage((int) $annMatch[1], (string) $auth['user']['role_key']);
+        if ($image === null) {
+            apiError(404, 'not_found', 'No image for this announcement.');
+        }
+        smsAnnouncementSendImage($image, apiHeader('If-None-Match'));
+    }
+
     $known = ['health', 'auth/token', 'auth/mfa/email', 'auth/revoke', 'auth/ticket', 'me', 'me/research', 'me/research/statement', 'me/research/chapters', 'me/research/manuscript', 'me/research/members', 'me/research/timeline',
         'me/research/group', 'me/research/title', 'me/research/progress', 'me/research/panel', 'me/research/payment', 'me/research/clearance-form',
         'me/research/submissions', 'me/research/feedback', 'me/defenses', 'me/clearance', 'me/notifications', 'announcements'];
